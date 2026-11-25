@@ -285,10 +285,11 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                 }
 
                 if (!profile.is_super_admin) {
-                    const isTrial = orgDetails.plan_type === 'trial';
-                    const trialExpired = isTrial && orgDetails.trial_ends_at && new Date() > new Date(orgDetails.trial_ends_at);
+                    const hasActiveSubscription = !!orgDetails.stripe_customer_id || !!orgDetails.asaas_customer_id || !!orgDetails.asaas_subscription_id;
+                    const isTrial = orgDetails.plan_type === 'trial' || orgDetails.billing_status === 'trial' || orgDetails.billing_status === 'trialing' || (!hasActiveSubscription && !!orgDetails.trial_ends_at);
+                    const trialExpired = isTrial && !hasActiveSubscription && orgDetails.trial_ends_at && new Date() > new Date(orgDetails.trial_ends_at);
                     const isLocked = orgDetails.access_locked;
-                    const badStatus = orgDetails.billing_status && !['active', 'trial'].includes(orgDetails.billing_status);
+                    const badStatus = orgDetails.billing_status && !['active', 'trial', 'trialing'].includes(orgDetails.billing_status);
                     
                     const isPastDue = orgDetails.billing_status === 'past_due';
                     const isCanceled = orgDetails.billing_status === 'canceled';

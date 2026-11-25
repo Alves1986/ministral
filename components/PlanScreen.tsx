@@ -94,12 +94,14 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
     };
   }, [paymentStatus, organization?.billing_status, onRefreshOrg]);
 
+  const hasActiveSubscription = !!organization?.stripe_customer_id || !!organization?.asaas_customer_id || !!organization?.asaas_subscription_id;
   const daysLeft = organization?.trial_ends_at
     ? Math.ceil((new Date(organization.trial_ends_at).getTime() - Date.now()) / 86400000)
     : null;
-  const isTrialExpired = daysLeft !== null && daysLeft <= 0;
+  const isTrialExpired = daysLeft !== null && daysLeft <= 0 && !hasActiveSubscription;
   const isPro = organization?.plan_type === 'pro';
   const isEnterprise = organization?.plan_type === 'enterprise';
+  const isEnterpriseTrial = isEnterprise && !hasActiveSubscription && daysLeft !== null && daysLeft > 0;
 
   const handleUpgrade = async (planType: string) => {
     if (!organization?.id) return;
@@ -134,8 +136,6 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
       setLoadingCheckout(false);
     }
   };
-
-  const hasActiveSubscription = !!organization?.stripe_customer_id || !!organization?.asaas_customer_id || !!organization?.asaas_subscription_id;
 
   const handleManageSubscription = async () => {
     if (!organization?.id || !hasActiveSubscription) {
@@ -194,9 +194,44 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
       </div>
 
       <div className="mb-8">
-        {isEnterprise ? (
+        {isTrialExpired ? (
+          <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse">
+            <div>
+              <p className="text-red-700 dark:text-red-300 font-bold">Seu período de degustação expirou.</p>
+              <p className="text-red-600/80 dark:text-red-400/80 text-sm">Assine um de nossos planos para continuar gerenciando suas escalas com acesso total.</p>
+            </div>
+            <button 
+              onClick={() => handleUpgrade('enterprise')}
+              className="bg-ministral-gold hover:bg-amber-600 text-slate-950 font-bold py-2 px-4 rounded-lg whitespace-nowrap transition-colors"
+            >
+              Assinar Enterprise
+            </button>
+          </div>
+        ) : isEnterpriseTrial ? (
+          <div className="bg-ministral-gold/10 dark:bg-ministral-gold/20 border border-ministral-gold/30 rounded-xl p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="bg-ministral-gold text-slate-950 text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider">
+                  Plano Enterprise — 3 Meses Liberados
+                </div>
+                <span className="text-ministral-gold font-bold text-sm">
+                  {daysLeft} {daysLeft === 1 ? 'dia restante' : 'dias restantes'}
+                </span>
+              </div>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                Acesso irrestrito a todos os recursos, ministérios e IA
+              </span>
+            </div>
+            <div className="w-full bg-zinc-200 dark:bg-zinc-800 rounded-full h-2 overflow-hidden">
+              <div 
+                className="bg-ministral-gold h-2 rounded-full transition-all" 
+                style={{ width: `${Math.max(0, Math.min(100, ((90 - daysLeft) / 90) * 100))}%` }}
+              ></div>
+            </div>
+          </div>
+        ) : isEnterprise ? (
           <div className="bg-ministral-gold/10 dark:bg-ministral-gold/20 border border-ministral-gold/30 rounded-xl p-4 flex items-center gap-4">
-            <div className="bg-ministral-gold text-white text-xs font-bold px-2 py-1 rounded uppercase tracking-wider">
+            <div className="bg-ministral-gold text-slate-950 text-xs font-bold px-2 py-1 rounded uppercase tracking-wider">
               Plano Enterprise Ativo
             </div>
             <p className="text-ministral-gold dark:text-ministral-gold text-sm font-medium">
@@ -212,19 +247,6 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
               Você tem acesso completo aos recursos do plano Pro.
             </p>
           </div>
-        ) : isTrialExpired ? (
-          <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse">
-            <div>
-              <p className="text-red-700 dark:text-red-300 font-bold">Seu período de teste expirou.</p>
-              <p className="text-red-600/80 dark:text-red-400/80 text-sm">Faça o upgrade para continuar usando o sistema.</p>
-            </div>
-            <button 
-              onClick={() => handleUpgrade('pro')}
-              className="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg whitespace-nowrap transition-colors"
-            >
-              Fazer Upgrade
-            </button>
-          </div>
         ) : daysLeft !== null ? (
           <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/30 rounded-xl p-4">
             <div className="flex items-center gap-4 mb-3">
@@ -235,7 +257,7 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
             <div className="w-full bg-amber-200 dark:bg-amber-900/50 rounded-full h-2">
               <div 
                 className="bg-amber-500 h-2 rounded-full transition-all" 
-                style={{ width: `${Math.max(0, Math.min(100, ((30 - daysLeft) / 30) * 100))}%` }}
+                style={{ width: `${Math.max(0, Math.min(100, ((90 - daysLeft) / 90) * 100))}%` }}
               ></div>
             </div>
           </div>
@@ -412,7 +434,7 @@ export const PlanScreen: React.FC<PlanScreenProps> = ({ organization, isAdmin, o
       </div>
 
       <div className="mt-12 text-center text-sm text-zinc-500">
-        Dúvidas sobre o plano? <a href="mailto:contato.ministral@gmail.com" className="text-ministral-500 hover:underline">Entre em contato via contato.ministral@gmail.com</a>
+        Dúvidas sobre o plano? <a href="mailto:suporte@ministral.app" className="text-ministral-500 hover:underline">Entre em contato via suporte@ministral.app</a>
       </div>
     </div>
   );

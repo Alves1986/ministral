@@ -853,11 +853,14 @@ export const SuperAdminDashboard: React.FC<{ activeTab?: string }> = ({
 
   const handleCreate = () => {
     setEditingOrg(null);
+    const defaultTrialEnds = new Date();
+    defaultTrialEnds.setMonth(defaultTrialEnds.getMonth() + 3);
     setFormData({
       name: "",
       slug: "",
-      plan_type: "trial",
+      plan_type: "enterprise",
       billing_status: "trial",
+      trial_ends_at: defaultTrialEnds.toISOString(),
     });
     setIsModalOpen(true);
   };

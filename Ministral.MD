@@ -71,16 +71,18 @@
 ---
 
 ## 6. Contexto da Última Sessão
-- **Data**: 21/11/2026
+- **Data**: 24/11/2026
 - **Realizações**:
-  1. **Integração Resend e Domínio Oficial `ministral.app` (`services/email/resend.ts`, `api/email/inbound.ts`, `api/email/send.ts`, `supabase/functions/_shared/resend.ts`, `supabase/functions/inbound-email/index.ts`, `server.ts`, `tests/resendEmail.test.ts`)**:
-     - **Wrapper Singleton Resend (`services/email/resend.ts` & `supabase/functions/_shared/resend.ts`)**: Cliente compatível com `resend.emails.send` + helper `sendEmail` usando `fetch` nativo para `https://api.resend.com/emails`, com defaults `Ministral <noreply@ministral.app>` e `reply_to: suporte@ministral.app`.
-     - **Webhook Inbound de E-mails (`api/email/inbound.ts` & `supabase/functions/inbound-email/index.ts`)**: Endpoints prontos para receber eventos `email.received` do Resend tanto via Vercel (`https://ministral.app/api/email/inbound`) quanto via Supabase Edge Function (`/functions/v1/inbound-email`), com verificação opcional de assinatura HMAC-SHA256 Svix (`RESEND_WEBHOOK_SECRET`).
-     - **Remoção de Domínios Antigos & Deploy Supabase**: Atualizados `validate-invite`, `accept-invite`, `push-notification`, `push-reminders`, `stripe-create-checkout`, `stripe-customer-portal`, `api/ai/run.ts`, `components/LegalDocuments.tsx`, `components/LockScreens.tsx` e `index.html` para `ministral.app` / `suporte@ministral.app`. 6 secrets gravadas no projeto `fyenjzfyjlfhvayelrpp`, 7 Edge Functions deployadas e endpoint `inbound-email` validado em produção (`200 OK`).
-  2. **Correções de IA e Remoção de Legados (18/11/2026)**: Imports `.js` nas Vercel Functions, remoção de integrações sem uso (Spotify, CifraClub/Vagalume) e adição do provedor NVIDIA NIM (`NVIDIA_API_KEY`).
+  1. **Liberação de 3 Meses Free no Plano Enterprise para Novas Organizações**:
+     - **Políticas e Regras de Negócio (`utils/planPolicy.ts`)**: Adicionados `DEFAULT_NEW_ORG_PLAN = 'enterprise'`, `DEFAULT_TRIAL_MONTHS = 3`, funções utilitárias `calculateNewOrgTrialEndsAt`, `getDaysRemainingInTrial` e `isTrialExpired`.
+     - **Fluxo de Registro (`services/supabase/auth.ts`)**: No método `registerNewOrganization`, após criação do tenant (`setup_new_tenant`), a nova organização é atualizada imediatamente com `plan_type = 'enterprise'`, `billing_status = 'trial'`, `trial_ends_at = NOW() + 3 meses`, `payment_gateway = 'asaas'`, `ai_tier = 'enterprise'`, `ai_weekly_limit = 999999`, `ai_allowed_models = 'all'` e `ai_enabled = true`.
+     - **Controle de Acesso e Sessão (`context/SessionContext.tsx`)**: Ajustada verificação de trial para respeitar organizações em degustação do plano Enterprise (com acesso total sem restrições durante os 3 meses e bloqueio de faturamento apenas se o prazo expirar sem assinatura ativa).
+     - **Interface de Planos & Onboarding (`components/PlanScreen.tsx`, `components/OnboardingScreen.tsx`, `components/RegisterOrganizationScreen.tsx`, `components/SuperAdminDashboard.tsx`)**: Exibição da faixa de degustação do Plano Enterprise (com contagem regressiva de dias restantes e barra de progresso de 90 dias), badges informativos nas telas de cadastro de nova organização e suporte ao plano Enterprise por padrão ao criar org no Super Admin. Atualizado também e-mail de suporte para `suporte@ministral.app`.
+     - **Migração do Banco de Dados (`supabase/migrations/20261124_new_orgs_enterprise_trial_3_months.sql`)**: Alterados defaults das colunas da tabela `organizations` e adicionado trigger `trg_set_new_org_enterprise_trial` (`BEFORE INSERT`) para garantir que qualquer inserção no banco receba Enterprise + 3 meses por padrão.
+     - **Testes Unitários Automatizados (`tests/newOrgEnterpriseTrial.test.ts`)**: Cobertura completa de cálculo de 3 meses, expiração de trial, limites de Enterprise e validação de chamada do cadastro com Vitest (6/6 testes aprovados).
 - **Validação**:
-  - `npx tsc --noEmit`: sem erros.
-  - `npx vitest run tests/resendEmail.test.ts`: 9/9 testes aprovados.
-  - `npm run build`: bundles e Service Worker PWA gerados.
-- **Próximo Passo**: Registrar o webhook inbound no Resend Dashboard (`email.received`) e validar o envio/recebimento real em produção.
+  - `npx tsc --noEmit`: 0 erros.
+  - `npx vitest run`: 25 suítes / 129 testes aprovados.
+  - `npm run build`: bundles, chunks e Service Worker PWA gerados com sucesso.
+- **Próximo Passo**: Aplicar a migração `20261124_new_orgs_enterprise_trial_3_months.sql` no Supabase e registrar o webhook inbound do Resend.
 

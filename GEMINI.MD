@@ -34,5 +34,5 @@
 - Componentes Tailwind: sem dependências de UI externas além das já instaladas
 
 ## Contexto da última sessão (atualizar ao fechar)
-- Último trabalho: Integração de e-mail transacional e inbound via Resend com o domínio oficial `ministral.app` (`services/email/resend.ts`, `api/email/inbound.ts`, `api/email/send.ts`, `supabase/functions/_shared/resend.ts`, `supabase/functions/inbound-email/index.ts`, `server.ts`, `tests/resendEmail.test.ts`) e remoção total de referências a domínios antigos (`seu-dominio.com`, `ministral.com.br`, `contato.ministral@gmail.com`). Testes (`9/9`), `npm run lint` e `npm run build` aprovados.
-- Próximo passo: Registrar o webhook inbound (`https://fyenjzfyjlfhvayelrpp.supabase.co/functions/v1/inbound-email`, evento `email.received`) no Resend Dashboard, adicionar `RESEND_API_KEY` na Vercel e commitar/pushar para o GitHub.
+- Último trabalho: Liberação de 3 meses gratuitos no plano Enterprise para novas organizações (`utils/planPolicy.ts`, `services/supabase/auth.ts`, `context/SessionContext.tsx`, `components/PlanScreen.tsx`, `components/OnboardingScreen.tsx`, `components/RegisterOrganizationScreen.tsx`, `components/SuperAdminDashboard.tsx`, migração `supabase/migrations/20261124_new_orgs_enterprise_trial_3_months.sql` e testes `tests/newOrgEnterpriseTrial.test.ts`). Total de 25 suítes e 129 testes aprovados via Vitest, `tsc --noEmit` sem erros e `npm run build` gerado com sucesso.
+- Próximo passo: Aplicar a migration `20261124_new_orgs_enterprise_trial_3_months.sql` no banco Supabase de produção e commitar as alterações.

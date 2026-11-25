@@ -119,7 +119,11 @@ export const RegisterOrganizationScreen: React.FC = () => {
                         <img src={getSystemLogo('dark')} alt="Logo" className="w-full h-full object-contain p-3 bg-white" />
                     </div>
                     <h1 className="text-3xl font-black text-white tracking-tight mb-2">Nova Organização</h1>
-                    <p className="text-slate-400 text-sm">Crie sua conta e comece a gerenciar escalas</p>
+                    <p className="text-slate-400 text-sm mb-3">Crie sua conta e comece a gerenciar escalas</p>
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-ministral-gold/10 border border-ministral-gold/30 text-ministral-gold text-xs font-bold">
+                        <span>✨</span>
+                        <span>3 meses grátis no Plano Enterprise inclusos</span>
+                    </div>
                 </div>
 
                 <div className="bg-slate-900 border border-white/10 rounded-[2rem] p-8 shadow-2xl relative overflow-hidden">

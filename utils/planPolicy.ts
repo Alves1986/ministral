@@ -1,5 +1,8 @@
 export type PlanType = "trial" | "pro" | "enterprise";
 
+export const DEFAULT_NEW_ORG_PLAN: PlanType = "enterprise";
+export const DEFAULT_TRIAL_MONTHS = 3;
+
 export const PLAN_LIMITS: Record<PlanType, {
   ministries: number;
   membersPerMinistry: number;
@@ -44,6 +47,33 @@ export function getPlanLimits(value?: string | null) {
 }
 
 export function canUseFullOperationalFeatures(value?: string | null): boolean {
-  // O Trial é uma experiência completa por tempo limitado; os limites são de volume.
+  // O Trial e Enterprise possuem experiência completa; os limites no trial antigo eram de volume.
   return true;
+}
+
+/**
+ * Calcula a data de expiração do trial para uma nova organização (3 meses a partir da data de criação).
+ */
+export function calculateNewOrgTrialEndsAt(from: Date = new Date()): Date {
+  const endsAt = new Date(from);
+  endsAt.setMonth(endsAt.getMonth() + DEFAULT_TRIAL_MONTHS);
+  return endsAt;
+}
+
+/**
+ * Calcula os dias restantes para o término do trial da organização.
+ */
+export function getDaysRemainingInTrial(trialEndsAt?: string | null, now: Date = new Date()): number | null {
+  if (!trialEndsAt) return null;
+  const ends = new Date(trialEndsAt).getTime();
+  const current = now.getTime();
+  return Math.ceil((ends - current) / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * Verifica se o período de teste expirou.
+ */
+export function isTrialExpired(trialEndsAt?: string | null, now: Date = new Date()): boolean {
+  if (!trialEndsAt) return false;
+  return now.getTime() > new Date(trialEndsAt).getTime();
 }

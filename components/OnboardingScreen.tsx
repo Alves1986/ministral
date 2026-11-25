@@ -109,9 +109,13 @@ export const OnboardingScreen: React.FC = () => {
                       </div>
                   </div>
                   <h3 className="text-xs font-black text-ministral-500 uppercase tracking-[0.3em] mb-3">Onboarding</h3>
-                  <h1 className="text-4xl font-black text-white tracking-tighter">
+                  <h1 className="text-4xl font-black text-white tracking-tighter mb-3">
                       Crie sua conta
                   </h1>
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-ministral-gold/10 border border-ministral-gold/30 text-ministral-gold text-xs font-bold">
+                      <span>✨</span>
+                      <span>3 meses grátis no Plano Enterprise liberados no cadastro</span>
+                  </div>
               </div>
 
               {/* Form Card */}

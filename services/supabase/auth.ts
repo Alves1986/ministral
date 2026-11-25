@@ -2,7 +2,7 @@ import { getSupabase } from "./client";
 import { notifySuperAdmins } from "./notifications";
 import { log } from "../../utils/logger";
 import { setSavedLocalUserFunctions } from "../../utils/swapUtils";
-import { getPlanLimits, getPlanType } from "../../utils/planPolicy";
+import { getPlanLimits, getPlanType, calculateNewOrgTrialEndsAt } from "../../utils/planPolicy";
 
 export const loginWithEmail = async (email: string, pass: string) => {
   const sb = getSupabase();
@@ -543,13 +543,38 @@ export const registerNewOrganization = async (data: {
     return { success: false, message: rpcError.message };
   }
 
-  // Update ministry name
+  // Update ministry name and activate 3 months Enterprise trial
   try {
     const { data: profile } = await sb
       .from("profiles")
       .select("ministry_id, organization_id")
       .eq("id", userId)
       .single();
+
+    if (profile?.organization_id) {
+      const trialEndsAt = calculateNewOrgTrialEndsAt();
+      const { error: orgUpdateError } = await sb
+        .from("organizations")
+        .update({
+          plan_type: "enterprise",
+          billing_status: "trial",
+          trial_ends_at: trialEndsAt.toISOString(),
+          payment_gateway: "asaas",
+          ai_enabled: true,
+          ai_tier: "enterprise",
+          ai_weekly_limit: 999999,
+          ai_allowed_models: "all",
+        })
+        .eq("id", profile.organization_id);
+
+      if (orgUpdateError) {
+        console.warn(
+          "[registerNewOrganization] Falha ao configurar organização no plano Enterprise:",
+          orgUpdateError,
+        );
+      }
+    }
+
     if (profile?.ministry_id) {
       await sb
         .from("organization_ministries")
