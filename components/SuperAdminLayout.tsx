@@ -3,10 +3,11 @@ import {
     Shield, LogOut, Sun, Moon, Menu, X, Bell,
     Building2, MessageSquare, Activity, Settings,
     ChevronRight, User as UserIcon, Megaphone, CreditCard,
-    Headset, ShieldCheck, Gauge, FlaskConical
+    Headset, ShieldCheck, Gauge, FlaskConical, Crown, AlertCircle, ExternalLink, Loader2
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { getSystemLogo } from '../utils/branding';
+import { TrialBanner } from './TrialBanner';
 
 interface SuperAdminNavItem {
     id: string;
@@ -227,6 +228,8 @@ export const SuperAdminLayout: React.FC<Props> = ({
 
                 {/* Page content */}
                 <div className="flex-1 overflow-y-auto p-6 lg:p-10 custom-scrollbar">
+                    {/* Trial Banner - 3 months free Enterprise trial countdown */}
+                    <TrialBanner />
                     {children}
                 </div>
             </main>

@@ -283,6 +283,9 @@ export interface User {
   birthDate?: string;
   ministry_functions?: string[];
   createdAt?: string;
+  // Trial info
+  trialDaysLeft?: number | null;
+  isInEnterpriseTrial?: boolean;
 }
 
 export interface AuthenticatedUser extends User {

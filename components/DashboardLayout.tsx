@@ -1,8 +1,9 @@
 
 import React, { ReactNode, useState, useRef, useEffect } from 'react';
-import { Menu, Sun, Moon, LogOut, Layout, Download, RefreshCw, X, ChevronRight, User as UserIcon, ChevronDown, Check, PlusCircle, Settings, ShieldCheck, Sparkles, Building2, Home, Calendar, Megaphone, CalendarCheck, Shield, Crown } from 'lucide-react';
+import { Menu, Sun, Moon, LogOut, Layout, Download, RefreshCw, X, ChevronRight, User as UserIcon, ChevronDown, Check, PlusCircle, Settings, ShieldCheck, Sparkles, Building2, Home, Calendar, Megaphone, CalendarCheck, Shield, Crown, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { User, AppNotification } from '../types'; 
 import { NotificationCenter } from './NotificationCenter';
+import { TrialBanner } from './TrialBanner';
 import { markNotificationsReadSQL } from '../services/supabaseService';
 import { useClickOutside } from '../hooks/useClickOutside';
 import { useAppStore } from '../store/appStore';
@@ -663,6 +664,10 @@ export const DashboardLayout: React.FC<Props> = ({
                     </div>
                   );
                 })()}
+
+                {/* Trial Banner - 3 months free Enterprise trial countdown */}
+                <TrialBanner />
+
                 {children}
             </div>
         </div>

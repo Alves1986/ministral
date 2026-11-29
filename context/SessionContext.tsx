@@ -356,6 +356,9 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                 console.error("[SessionProvider] Error fetching details (non-critical):", e);
             }
 
+            // Determine if org has active subscription (same logic as above)
+            const hasActiveSubscription = !!orgDetails?.stripe_customer_id || !!orgDetails?.asaas_customer_id || !!orgDetails?.asaas_subscription_id;
+
             const authenticatedUser: User = {
                 id: profile.id,
                 name: profile.name || 'Usuário',
@@ -371,7 +374,15 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                 avatar_url: profile.avatar_url,
                 whatsapp: profile.whatsapp,
                 birthDate: profile.birth_date,
-                ministry_functions
+                ministry_functions,
+                // Trial info
+                trialDaysLeft: orgDetails?.trial_ends_at
+                    ? Math.ceil((new Date(orgDetails.trial_ends_at).getTime() - Date.now()) / 86400000)
+                    : null,
+                isInEnterpriseTrial: orgDetails?.plan_type === 'enterprise' &&
+                    !hasActiveSubscription &&
+                    !!orgDetails?.trial_ends_at &&
+                    new Date() <= new Date(orgDetails.trial_ends_at)
             };
 
             if (isMountedRef.current) {
