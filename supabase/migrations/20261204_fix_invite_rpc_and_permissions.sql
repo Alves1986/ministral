@@ -5,7 +5,10 @@
 -- ao abrir link público de convite (?invite=TOKEN) como usuário anônimo.
 -- ============================================================
 
--- 1. Garantir a função validate_invite com SECURITY DEFINER, search_path seguro
+-- 1. Remover assinatura anterior caso o tipo de retorno fosse JSON em vez de JSONB (evita erro 42P13)
+DROP FUNCTION IF EXISTS public.validate_invite(TEXT);
+
+-- 2. Garantir a função validate_invite com SECURITY DEFINER, search_path seguro
 --    e retorno completo incluindo as funções (roles) do ministério.
 CREATE OR REPLACE FUNCTION public.validate_invite(p_token TEXT)
 RETURNS JSONB
