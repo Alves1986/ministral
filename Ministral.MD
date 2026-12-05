@@ -71,17 +71,15 @@
 ---
 
 ## 6. Contexto da Última Sessão
-- **Data**: 04/12/2026
+- **Data**: 05/12/2026
 - **Realizações**:
-  1. **Correção Completa do Link de Convite de Membros (`?invite=TOKEN`)**:
-     - **Causa Raiz**: A chamada `sb.rpc("validate_invite")` falhava com HTTP `401` (`42501: permission denied for function validate_invite`) para visitantes anônimos (`anon`). Além disso, tokens JWT expirados no `localStorage` podiam gerar `401 Invalid JWT` no Edge Gateway, a Edge Function `validate-invite` não retornava `ministry_settings.roles` (bloqueando o botão *Finalizar Cadastro* quando `availableRoles` ficava vazio), e o fluxo de aceite autenticado (Google OAuth / conta existente) dependia de mutações client-side sujeitas a RLS e sem `organization_id` em `ministry_members`.
-     - **Endpoints Serverless & Edge Functions (`api/invite/validate.ts`, `api/invite/accept.ts`, `server.ts`, `supabase/functions/validate-invite/index.ts`, `supabase/functions/accept-invite/index.ts`, `supabase/config.toml`)**: Validação e aceite server-side via `service_role`/`secret_key` retornando `roles` do ministério, suporte a `mode: 'authenticated'` (Google OAuth e contas existentes preservando `allowed_ministries` e gravando `organization_id` em `ministry_members`), sanitização de `birth_date` vazio e `verify_jwt = false` no `config.toml`.
-     - **Serviços e UI (`services/supabase/client.ts`, `services/supabase/auth.ts`, `services/supabase/ministries.ts`, `context/SessionContext.tsx`, `components/InviteScreen.tsx`)**: Cadeia resiliente (`/api/invite/*` → Edge Function com `getSupabaseAnonHeaders()` explícito → fallback RPC/metadados em `invite_tokens.label`), desbloqueio de cadastro caso o ministério ainda não tenha funções configuradas, suporte a WhatsApp de 10 e 11 dígitos, proteção em `SessionContext` contra logout prematuro durante `?invite=` e `refreshSession()` imediato após aceite.
-     - **Migração SQL (`supabase/migrations/20261204_fix_invite_rpc_and_permissions.sql`)**: Recria `public.validate_invite(TEXT)` com `SECURITY DEFINER`, `SET search_path = public` (retornando `roles`) e restaura `GRANT EXECUTE` para `anon, authenticated, service_role`.
-     - **Testes Automatizados (`tests/inviteFlow.test.ts`)**: 7 novos testes cobrindo validação com RPC bloqueada (401), fallback RPC, expiração, cadastro, aceite autenticado (Google/login) e formatação de WhatsApp.
+  1. **Correção do Vínculo em `ministry_members` no Cadastro por Convite**:
+     - **Causa Raiz**: A tabela `public.ministry_members` em produção não possuía a coluna `organization_id` (`id, ministry_id, profile_id, role, functions, created_at`), mas a Edge Function `accept-invite` enviava `organization_id` no `.insert(...)` sem verificar o erro `PGRST204`. Com isso, o membro era gravado em `profiles` (`ministry_id` e `allowed_ministries`), porém ficava sem linha em `ministry_members` e não aparecia na tela de Equipe/Membros.
+     - **Correção Completa (`api/invite/accept.ts`, `supabase/functions/accept-invite/index.ts`, `services/supabase/auth.ts`, `services/supabase/ministries.ts`, `services/supabase/misc.ts`)**: Removido o envio bloqueante de `organization_id` nos inserts/upserts de `ministry_members`; adicionado auto-vínculo imediato pós-login em `registerWithInvite` (persistindo `functions` escolhidas mesmo antes do redeploy da Edge Function); e implementada reconciliação automática em `fetchMinistryMembers` para exibir e reparar perfis presentes em `profiles.allowed_ministries` que estejam ausentes de `ministry_members` (além de limpar `ministry_id` em `deleteMember`).
+     - **Migração SQL e Reparo Imediato (`supabase/migrations/20261205_fix_ministry_members_and_backfill.sql`)**: Adiciona `organization_id` opcional + trigger automático em `ministry_members` (compatibilidade retroativa com a Edge Function remota) e faz backfill de membros órfãos. O membro *Pedro Lucas Ferreira da Silva* já foi vinculado imediatamente em `ministry_members` no ministério *Louvor*.
+  2. **Correção do Link de Convite HTTP 401 (04/12/2026)**: Rotas `/api/invite/validate` e `/api/invite/accept`, cabeçalhos `anon` explícitos, `verify_jwt = false` e migração `20261204_fix_invite_rpc_and_permissions.sql`.
 - **Validação**:
-  - `npx vitest run`: 26 suítes / 136 testes aprovados.
+  - `vitest run`: 26 suítes / 138 testes aprovados (`tests/inviteFlow.test.ts` com 9 testes).
   - `npx tsc --noEmit`: 0 erros.
   - `npm run build`: bundles e Service Worker PWA gerados com sucesso.
-- **Próximo Passo**: Aplicar `supabase/migrations/20261204_fix_invite_rpc_and_permissions.sql` no SQL Editor do Supabase (opcional para restaurar também a RPC nativa) e garantir `SUPABASE_SECRET_KEY` configurada na Vercel.
-
+- **Próximo Passo**: Executar `supabase/migrations/20261205_fix_ministry_members_and_backfill.sql` no SQL Editor do Supabase e enviar os commits para o GitHub (`git push origin main`).

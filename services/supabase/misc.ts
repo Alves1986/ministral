@@ -343,21 +343,12 @@ export const updateMemberData = async (memberId: string, orgId: string, data: Pa
                 .eq('profile_id', memberId)
                 .eq('ministry_id', data.ministryId);
         } else {
-            const { error: insertErr } = await sb.from('ministry_members').insert({
+            await sb.from('ministry_members').insert({
                 profile_id: memberId,
                 ministry_id: data.ministryId,
-                organization_id: orgId,
                 role: 'member',
                 functions: functionsToSave,
             });
-            if (insertErr) {
-                await sb.from('ministry_members').insert({
-                    profile_id: memberId,
-                    ministry_id: data.ministryId,
-                    role: 'member',
-                    functions: functionsToSave,
-                });
-            }
         }
     }
     
@@ -382,13 +373,18 @@ export const deleteMember = async (ministryId: string, orgId: string, memberId: 
     try {
         const { data: profile } = await sb
             .from('profiles')
-            .select('allowed_ministries')
+            .select('allowed_ministries, ministry_id')
             .eq('id', memberId)
             .maybeSingle();
 
-        if (profile && Array.isArray(profile.allowed_ministries)) {
-            const newMinistries = profile.allowed_ministries.filter((id: string) => id !== ministryId);
-            await sb.from('profiles').update({ allowed_ministries: newMinistries }).eq('id', memberId);
+        if (profile) {
+            const currentAllowed = Array.isArray(profile.allowed_ministries) ? profile.allowed_ministries : [];
+            const newMinistries = currentAllowed.filter((id: string) => id !== ministryId);
+            const profileUpdates: Record<string, any> = { allowed_ministries: newMinistries };
+            if (profile.ministry_id === ministryId) {
+                profileUpdates.ministry_id = newMinistries[0] || null;
+            }
+            await sb.from('profiles').update(profileUpdates).eq('id', memberId);
         }
     } catch (e) {
         console.warn('[deleteMember] Erro ao sincronizar allowed_ministries do perfil:', e);
@@ -495,41 +491,95 @@ export const fetchMinistryMembers = async (ministryId: string, orgId?: string) =
   
   const isRequesterAdmin = requesterProfile?.is_admin || requesterProfile?.is_super_admin;
 
-  // 1. Buscar os vínculos
-  const { data: memberships, error: memError } = await sb
-    .from('ministry_members')
-    .select('*')
-    .eq('ministry_id', ministryId);
+  // 1. Buscar vínculos canônicos em ministry_members E perfis autorizados da organização
+  //    (reconcilia membros convidados cuja Edge Function legada gravou profiles mas falhou em ministry_members)
+  const [membershipsRes, allowedProfilesRes] = await Promise.all([
+    sb
+      .from('ministry_members')
+      .select('*')
+      .eq('ministry_id', ministryId),
+    sb
+      .from('profiles')
+      .select('*')
+      .eq('organization_id', orgId)
+      .contains('allowed_ministries', [ministryId])
+      .then((res: any) => res, () => ({ data: [], error: null })),
+  ]);
 
+  const { data: rawMemberships, error: memError } = membershipsRes;
   if (memError) {
     console.error("[fetchMinistryMembers] Error fetching memberships:", memError);
     throw memError;
   }
 
+  const memberships: any[] = Array.isArray(rawMemberships) ? [...rawMemberships] : [];
+  const allowedProfiles: any[] = Array.isArray(allowedProfilesRes?.data)
+    ? allowedProfilesRes.data
+    : [];
+
+  const existingProfileIds = new Set(memberships.map((m) => m.profile_id).filter(Boolean));
+  const orphanProfiles = allowedProfiles.filter((p) => p?.id && !existingProfileIds.has(p.id));
+
+  if (orphanProfiles.length > 0) {
+    orphanProfiles.forEach((orphan) => {
+      const savedLocal = getSavedLocalUserFunctions(ministryId, orphan.id) || [];
+      memberships.push({
+        profile_id: orphan.id,
+        ministry_id: ministryId,
+        role: orphan.is_admin ? 'admin' : 'member',
+        functions: savedLocal,
+      });
+
+      // Reconciliar vínculo ausente em ministry_members em background
+      void Promise.resolve(
+        sb.from('ministry_members').upsert(
+          {
+            profile_id: orphan.id,
+            ministry_id: ministryId,
+            role: orphan.is_admin ? 'admin' : 'member',
+            functions: savedLocal,
+          },
+          { onConflict: 'ministry_id, profile_id' },
+        ),
+      ).catch((err) => {
+        console.warn('[fetchMinistryMembers] Auto-reparo de ministry_members ignorado:', err);
+      });
+    });
+  }
+
   const memberMap: Record<string, string[]> = {};
   const publicList: TeamMemberProfile[] = [];
 
-  if (!memberships || memberships.length === 0) {
+  if (memberships.length === 0) {
       console.log(`[fetchMinistryMembers] No members found for ministry ${ministryId}`);
       return { memberMap, publicList };
   }
 
-  // 2. Buscar os perfis correspondentes
-  const profileIds = memberships.map(m => m.profile_id).filter(Boolean);
+  // 2. Buscar os perfis correspondentes (reaproveitando perfis já carregados quando possível)
+  const loadedProfileById = new Map<string, any>();
+  allowedProfiles.forEach((p) => {
+    if (p?.id) loadedProfileById.set(p.id, p);
+  });
+
+  const missingProfileIds = memberships
+    .map((m) => m.profile_id)
+    .filter((id) => Boolean(id) && !loadedProfileById.has(id));
   
-  let profilesData: any[] = [];
-  if (profileIds.length > 0) {
+  if (missingProfileIds.length > 0) {
       const { data: profiles, error: profError } = await sb
         .from('profiles')
         .select('*')
-        .in('id', profileIds);
+        .in('id', missingProfileIds);
         
       if (profError) {
           console.error("[fetchMinistryMembers] Error fetching profiles:", profError);
       } else if (profiles) {
-          profilesData = profiles;
+          profiles.forEach((p: any) => {
+            if (p?.id) loadedProfileById.set(p.id, p);
+          });
       }
   }
+  const profilesData = Array.from(loadedProfileById.values());
 
   // 3. Mesclar os dados
   memberships.forEach((m: any) => {

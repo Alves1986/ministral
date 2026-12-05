@@ -273,7 +273,6 @@ export const acceptInviteForAuthenticatedUser = async (
       await sb
         .from("ministry_members")
         .update({
-          organization_id: invite.organization_id,
           functions:
             selectedRoles.length > 0
               ? selectedRoles
@@ -284,7 +283,6 @@ export const acceptInviteForAuthenticatedUser = async (
       const { error: memberError } = await sb.from("ministry_members").insert({
         profile_id: user.id,
         ministry_id: invite.ministry_id,
-        organization_id: invite.organization_id,
         role: "member",
         functions: selectedRoles,
       });
@@ -437,21 +435,12 @@ export const updateUserProfile = async (
         .eq("profile_id", user.id)
         .eq("ministry_id", ministryId);
     } else {
-      const { error: insertErr } = await sb.from("ministry_members").insert({
+      await sb.from("ministry_members").insert({
         profile_id: user.id,
         ministry_id: ministryId,
-        organization_id: orgId,
         role: "member",
         functions: ministry_functions,
       });
-      if (insertErr) {
-        await sb.from("ministry_members").insert({
-          profile_id: user.id,
-          ministry_id: ministryId,
-          role: "member",
-          functions: ministry_functions,
-        });
-      }
     }
   }
 
@@ -777,13 +766,69 @@ export const registerWithInvite = async (token: string, userData: any) => {
     }
 
     // Fazer login imediatamente para que o novo membro já entre autenticado no painel
-    const { error: signInError } = await sb.auth.signInWithPassword({
+    const { data: signInData, error: signInError } = await sb.auth.signInWithPassword({
       email: requestBody.email,
       password: userData.password,
     });
 
     if (signInError) {
       console.warn("Login automático falhou após cadastro:", signInError);
+    } else {
+      // Auto-reparo imediato: caso a Edge Function remota legada não tenha criado
+      // o vínculo em ministry_members (ex: erro PGRST204 por coluna organization_id inexistente),
+      // garantimos a inserção das funções escolhidas sem depender de organization_id.
+      try {
+        const loggedUserId = signInData?.user?.id || responseData?.data?.user_id;
+        let resolvedUserId = loggedUserId;
+        if (!resolvedUserId) {
+          const { data: userRes } = await sb.auth.getUser();
+          resolvedUserId = userRes?.user?.id;
+        }
+
+        if (resolvedUserId) {
+          const { data: prof } = await sb
+            .from("profiles")
+            .select("ministry_id")
+            .eq("id", resolvedUserId)
+            .maybeSingle();
+
+          const targetMinistryId =
+            responseData?.data?.ministry_id || prof?.ministry_id;
+
+          if (targetMinistryId) {
+            if (Array.isArray(requestBody.functions) && requestBody.functions.length > 0) {
+              setSavedLocalUserFunctions(targetMinistryId, resolvedUserId, requestBody.functions);
+            }
+
+            const { data: existingMm } = await sb
+              .from("ministry_members")
+              .select("id, functions")
+              .eq("profile_id", resolvedUserId)
+              .eq("ministry_id", targetMinistryId)
+              .maybeSingle();
+
+            if (!existingMm) {
+              await sb.from("ministry_members").insert({
+                profile_id: resolvedUserId,
+                ministry_id: targetMinistryId,
+                role: "member",
+                functions: requestBody.functions,
+              });
+            } else if (
+              Array.isArray(requestBody.functions) &&
+              requestBody.functions.length > 0 &&
+              (!Array.isArray(existingMm.functions) || existingMm.functions.length === 0)
+            ) {
+              await sb
+                .from("ministry_members")
+                .update({ functions: requestBody.functions })
+                .eq("id", existingMm.id);
+            }
+          }
+        }
+      } catch (healErr) {
+        console.warn("[registerWithInvite] Falha não bloqueante no auto-vínculo ministry_members:", healErr);
+      }
     }
 
     return { success: true };

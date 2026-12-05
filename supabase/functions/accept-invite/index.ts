@@ -150,7 +150,6 @@ serve(async (req) => {
         await supabaseAdmin
           .from('ministry_members')
           .update({
-            organization_id: invite.organization_id,
             functions: selectedFunctions.length > 0 ? selectedFunctions : (existingMember.functions || []),
           })
           .eq('id', existingMember.id);
@@ -160,13 +159,16 @@ serve(async (req) => {
           .select('id', { count: 'exact', head: true })
           .eq('ministry_id', invite.ministry_id);
 
-        await supabaseAdmin.from('ministry_members').insert({
+        const { error: insertMemberErr } = await supabaseAdmin.from('ministry_members').insert({
           profile_id: authUser.id,
           ministry_id: invite.ministry_id,
-          organization_id: invite.organization_id,
           role: (membersCount || 0) === 0 ? 'admin' : 'member',
           functions: selectedFunctions,
         });
+        if (insertMemberErr) {
+          console.error('[accept-invite] ministry_members insert error (auth mode):', insertMemberErr);
+          throw insertMemberErr;
+        }
       }
 
       await supabaseAdmin
@@ -270,19 +272,21 @@ serve(async (req) => {
       await supabaseAdmin
         .from("ministry_members")
         .update({
-          organization_id: invite.organization_id,
           role: "member",
           functions: selectedFunctions,
         })
         .eq("id", existingMember.id);
     } else {
-      await supabaseAdmin.from("ministry_members").insert({
+      const { error: insertMemberErr } = await supabaseAdmin.from("ministry_members").insert({
         profile_id: userId,
         ministry_id: invite.ministry_id,
         role: isFirstMember ? "admin" : "member",
-        organization_id: invite.organization_id,
         functions: selectedFunctions,
       });
+      if (insertMemberErr) {
+        console.error('[accept-invite] ministry_members insert error:', insertMemberErr);
+        throw insertMemberErr;
+      }
     }
 
     // Marcar convite como usado

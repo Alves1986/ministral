@@ -148,7 +148,6 @@ export default async function handler(req: any, res: any) {
         await supabaseAdmin
           .from('ministry_members')
           .update({
-            organization_id: invite.organization_id,
             functions: mergedFunctions,
           })
           .eq('id', existingMember.id);
@@ -162,7 +161,6 @@ export default async function handler(req: any, res: any) {
         const { error: insertMemberErr } = await supabaseAdmin.from('ministry_members').insert({
           profile_id: authUser.id,
           ministry_id: invite.ministry_id,
-          organization_id: invite.organization_id,
           role: isFirstMember ? 'admin' : 'member',
           functions: selectedFunctions,
         });
@@ -266,7 +264,6 @@ export default async function handler(req: any, res: any) {
       await supabaseAdmin
         .from('ministry_members')
         .update({
-          organization_id: invite.organization_id,
           role: 'member',
           functions: selectedFunctions,
         })
@@ -275,7 +272,6 @@ export default async function handler(req: any, res: any) {
       const { error: memberErr } = await supabaseAdmin.from('ministry_members').insert({
         profile_id: userId,
         ministry_id: invite.ministry_id,
-        organization_id: invite.organization_id,
         role: isFirstMember ? 'admin' : 'member',
         functions: selectedFunctions,
       });

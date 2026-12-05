@@ -7,6 +7,7 @@ import {
   formatInviteWhatsapp,
   isValidInviteWhatsapp,
 } from '../services/supabase/auth';
+import { fetchMinistryMembers } from '../services/supabase/misc';
 import * as clientModule from '../services/supabase/client';
 
 vi.mock('../services/supabase/client', () => ({
@@ -242,6 +243,176 @@ describe('Fluxo de Convite de Membros (Link ?invite=)', () => {
       expect(isValidInviteWhatsapp(tenDigits)).toBe(true);
       expect(isValidInviteWhatsapp(elevenDigits)).toBe(true);
       expect(isValidInviteWhatsapp('(11) 987')).toBe(false);
+    });
+  });
+
+  describe('Garantia de vínculo em ministry_members e Reconciliação de Órfãos', () => {
+    it('registerWithInvite deve garantir vínculo em ministry_members (sem depender de coluna organization_id) após signIn caso a Edge Function legada não tenha inserido', async () => {
+      let insertedMemberPayload: any = null;
+
+      mockSupabase.functions.invoke.mockResolvedValue({
+        data: { success: true, data: { user_id: 'pedro-id-123' } },
+        error: null,
+      });
+
+      mockSupabase.auth.signInWithPassword.mockResolvedValue({
+        data: { user: { id: 'pedro-id-123' }, session: { access_token: 'jwt' } },
+        error: null,
+      });
+
+      mockSupabase.auth.getUser.mockResolvedValue({
+        data: { user: { id: 'pedro-id-123' } },
+        error: null,
+      });
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        const chain: any = {};
+        chain.select = vi.fn().mockReturnValue(chain);
+        chain.eq = vi.fn().mockReturnValue(chain);
+        chain.maybeSingle = vi.fn().mockImplementation(() => {
+          if (table === 'profiles') {
+            return Promise.resolve({
+              data: { id: 'pedro-id-123', ministry_id: 'min-louvor', organization_id: 'org-1' },
+              error: null,
+            });
+          }
+          // Simula que accept-invite legada falhou ao inserir em ministry_members (PGRST204 organization_id)
+          if (table === 'ministry_members') {
+            return Promise.resolve({ data: null, error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        });
+        chain.insert = vi.fn().mockImplementation((payload: any) => {
+          if (table === 'ministry_members') {
+            insertedMemberPayload = payload;
+          }
+          return Promise.resolve({ data: null, error: null });
+        });
+        chain.upsert = vi.fn().mockImplementation((payload: any) => {
+          if (table === 'ministry_members') {
+            insertedMemberPayload = payload;
+          }
+          return Promise.resolve({ data: null, error: null });
+        });
+        return chain;
+      });
+
+      const res = await registerWithInvite('token-louvor', {
+        name: 'Pedro Lucas',
+        email: 'pedro@igreja.com',
+        password: 'senha123',
+        whatsapp: '(42) 99874-0848',
+        birthDate: '2007-01-08',
+        roles: ['Violão', 'Vocal'],
+      });
+
+      expect(res.success).toBe(true);
+      expect(insertedMemberPayload).not.toBeNull();
+      expect(insertedMemberPayload).toEqual({
+        profile_id: 'pedro-id-123',
+        ministry_id: 'min-louvor',
+        role: 'member',
+        functions: ['Violão', 'Vocal'],
+      });
+      expect(insertedMemberPayload.organization_id).toBeUndefined();
+    });
+
+    it('fetchMinistryMembers deve exibir e reconciliar membros presentes em profiles.allowed_ministries mesmo quando ausentes de ministry_members', async () => {
+      const upsertedReconciliations: any[] = [];
+
+      mockSupabase.auth.getUser.mockResolvedValue({
+        data: { user: { id: 'admin-1' } },
+        error: null,
+      });
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'ministry_members') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'mm-1',
+                    ministry_id: 'min-louvor',
+                    profile_id: 'member-existing',
+                    role: 'member',
+                    functions: ['Vocal'],
+                  },
+                ],
+                error: null,
+              }),
+            }),
+            upsert: vi.fn().mockImplementation((payload: any) => {
+              upsertedReconciliations.push(payload);
+              return Promise.resolve({ data: null, error: null });
+            }),
+          };
+        }
+
+        // table === 'profiles'
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockImplementation((col: string, val: any) => {
+              if (col === 'id' && val === 'admin-1') {
+                return {
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: { is_admin: true, is_super_admin: false },
+                    error: null,
+                  }),
+                };
+              }
+              // eq('organization_id', 'org-1').contains('allowed_ministries', ['min-louvor'])
+              return {
+                contains: vi.fn().mockResolvedValue({
+                  data: [
+                    {
+                      id: 'member-existing',
+                      name: 'Ana Vocal',
+                      email: 'ana@igreja.com',
+                      organization_id: 'org-1',
+                      ministry_id: 'min-louvor',
+                      allowed_ministries: ['min-louvor'],
+                      is_admin: false,
+                    },
+                    {
+                      id: 'pedro-orphan',
+                      name: 'Pedro Lucas Ferreira da Silva',
+                      email: 'pedrolucasfsilva137@gmail.com',
+                      whatsapp: '(42) 99874-0848',
+                      birth_date: '2007-01-08',
+                      organization_id: 'org-1',
+                      ministry_id: 'min-louvor',
+                      allowed_ministries: ['min-louvor'],
+                      is_admin: false,
+                    },
+                  ],
+                  error: null,
+                }),
+              };
+            }),
+            in: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  id: 'member-existing',
+                  name: 'Ana Vocal',
+                  email: 'ana@igreja.com',
+                  organization_id: 'org-1',
+                  ministry_id: 'min-louvor',
+                  allowed_ministries: ['min-louvor'],
+                  is_admin: false,
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      });
+
+      const result = await fetchMinistryMembers('min-louvor', 'org-1');
+
+      expect(result.publicList.map((m) => m.name)).toContain('Ana Vocal');
+      expect(result.publicList.map((m) => m.name)).toContain('Pedro Lucas Ferreira da Silva');
+      expect(upsertedReconciliations.length).toBeGreaterThanOrEqual(1);
     });
   });
 });
