@@ -304,6 +304,7 @@ export const joinMinistry = async (
       {
         ministry_id: ministryId,
         profile_id: user.id,
+        organization_id: orgId,
         role: "member",
         functions: roles,
       },

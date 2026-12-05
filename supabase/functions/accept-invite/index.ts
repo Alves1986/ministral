@@ -8,6 +8,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://ministral.app',
   'https://www.ministral.app',
   'https://app.ministral.app',
+  'https://ministral.vercel.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ]);
@@ -29,11 +30,21 @@ serve(async (req) => {
   }
 
   try {
-    const { token, email, password, name, whatsapp, birthDate, functions = [] } = await req.json()
+    const {
+      mode = 'register',
+      token,
+      accessToken,
+      email,
+      password,
+      name,
+      whatsapp,
+      birthDate,
+      functions = [],
+    } = await req.json()
 
-    if (!token || !email || !password || !name) {
+    if (!token) {
       return new Response(
-        JSON.stringify({ success: false, message: 'Dados incompletos' }),
+        JSON.stringify({ success: false, message: 'Token de convite ausente.' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       )
     }
@@ -67,13 +78,133 @@ serve(async (req) => {
       )
     }
 
+    const selectedFunctions = Array.isArray(functions) ? functions : [];
+    const safeBirthDate = birthDate && String(birthDate).trim() !== '' ? String(birthDate).trim() : null;
+    const safeWhatsapp = whatsapp && String(whatsapp).trim() !== '' ? String(whatsapp).trim() : null;
+
+    // ─── MODO AUTENTICADO (Google OAuth ou Conta Existente) ─────────────────
+    if (mode === 'authenticated') {
+      const authHeader = req.headers.get('authorization') || '';
+      const bearerToken = accessToken || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+
+      if (!bearerToken) {
+        return new Response(
+          JSON.stringify({ success: false, message: 'Sessão de usuário ausente.' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+        )
+      }
+
+      const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(bearerToken);
+      if (userErr || !userData?.user) {
+        return new Response(
+          JSON.stringify({ success: false, message: 'Sessão inválida ou expirada.' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+        )
+      }
+
+      const authUser = userData.user;
+      const { data: existingProfile } = await supabaseAdmin
+        .from('profiles')
+        .select('id, name, email, whatsapp, birth_date, organization_id, ministry_id, allowed_ministries, is_admin, is_super_admin')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      const prevAllowed = Array.isArray(existingProfile?.allowed_ministries)
+        ? existingProfile.allowed_ministries.filter(Boolean)
+        : [];
+      const mergedAllowed = Array.from(new Set([...prevAllowed, invite.ministry_id]));
+      const resolvedName =
+        existingProfile?.name ||
+        authUser.user_metadata?.full_name ||
+        authUser.user_metadata?.name ||
+        name ||
+        authUser.email?.split('@')[0] ||
+        'Membro';
+
+      await supabaseAdmin
+        .from('profiles')
+        .upsert(
+          {
+            id: authUser.id,
+            name: resolvedName,
+            email: authUser.email || existingProfile?.email || null,
+            whatsapp: existingProfile?.whatsapp || safeWhatsapp,
+            birth_date: existingProfile?.birth_date || safeBirthDate,
+            organization_id: existingProfile?.organization_id || invite.organization_id,
+            ministry_id: invite.ministry_id,
+            allowed_ministries: mergedAllowed,
+            is_admin: existingProfile?.is_admin ?? false,
+            is_super_admin: existingProfile?.is_super_admin ?? false,
+          },
+          { onConflict: 'id' }
+        );
+
+      const { data: existingMember } = await supabaseAdmin
+        .from('ministry_members')
+        .select('id, functions')
+        .eq('profile_id', authUser.id)
+        .eq('ministry_id', invite.ministry_id)
+        .maybeSingle();
+
+      if (existingMember) {
+        await supabaseAdmin
+          .from('ministry_members')
+          .update({
+            organization_id: invite.organization_id,
+            functions: selectedFunctions.length > 0 ? selectedFunctions : (existingMember.functions || []),
+          })
+          .eq('id', existingMember.id);
+      } else {
+        const { count: membersCount } = await supabaseAdmin
+          .from('ministry_members')
+          .select('id', { count: 'exact', head: true })
+          .eq('ministry_id', invite.ministry_id);
+
+        await supabaseAdmin.from('ministry_members').insert({
+          profile_id: authUser.id,
+          ministry_id: invite.ministry_id,
+          organization_id: invite.organization_id,
+          role: (membersCount || 0) === 0 ? 'admin' : 'member',
+          functions: selectedFunctions,
+        });
+      }
+
+      await supabaseAdmin
+        .from('invite_tokens')
+        .update({ used: true })
+        .eq('token', token);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            user_id: authUser.id,
+            organization_id: invite.organization_id,
+            ministry_id: invite.ministry_id,
+          }
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+      )
+    }
+
+    // ─── MODO REGISTRO (Novo membro com E-mail e Senha) ─────────────────────
+    if (!email || !password || !name) {
+      return new Response(
+        JSON.stringify({ success: false, message: 'Dados incompletos' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+      )
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanName = String(name).trim();
+
     // Criar o usuário usando o admin client
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-      email,
-      password,
+      email: cleanEmail,
+      password: String(password),
       email_confirm: true,
       user_metadata: {
-        full_name: name,
+        full_name: cleanName,
         ministry_id: invite.ministry_id,
         organization_id: invite.organization_id,
       }
@@ -82,7 +213,8 @@ serve(async (req) => {
     if (authError) {
       const isExisting =
         authError.message?.toLowerCase().includes("already registered") ||
-        authError.message?.toLowerCase().includes("already exists");
+        authError.message?.toLowerCase().includes("already exists") ||
+        authError.message?.toLowerCase().includes("duplicate");
       if (isExisting) {
         return new Response(
           JSON.stringify({
@@ -102,60 +234,31 @@ serve(async (req) => {
       throw new Error("Usuário criado sem ID");
     }
 
-    // Esperar pelo profile (criado pelo trigger)
-    let profileExists = false;
-    for (let i = 0; i < 5; i++) {
-      const { data: profileCheck } = await supabaseAdmin
-        .from("profiles")
-        .select("id")
-        .eq("id", userId)
-        .maybeSingle();
-
-      if (profileCheck) {
-        profileExists = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-
-    if (!profileExists) {
-        // Se após 5s o trigger falhou ainda assim, tente inserir manualmente
-        await supabaseAdmin.from("profiles").insert({
-            id: userId,
-            email: email,
-            name: name,
-            whatsapp: whatsapp,
-            birth_date: birthDate,
-            ministry_id: invite.ministry_id,
-            organization_id: invite.organization_id,
-        });
-    }
-
     // Identificar se é o primeiro do ministério para setar admin
     const { count: membersCount } = await supabaseAdmin
       .from("ministry_members")
       .select("id", { count: "exact", head: true })
       .eq("ministry_id", invite.ministry_id);
 
-    const isFirstMember = membersCount === 0;
+    const isFirstMember = (membersCount || 0) === 0;
 
-    // Atualizar Profile
+    // Upsert atômico no Profile (evita falha caso trigger demore ou birthDate esteja vazio)
     await supabaseAdmin
       .from("profiles")
-      .update({
-        name: name,
-        email: email,
-        whatsapp: whatsapp,
-        birth_date: birthDate,
+      .upsert({
+        id: userId,
+        name: cleanName,
+        email: cleanEmail,
+        whatsapp: safeWhatsapp,
+        birth_date: safeBirthDate,
         organization_id: invite.organization_id,
         ministry_id: invite.ministry_id,
         allowed_ministries: [invite.ministry_id],
         is_admin: false,
         is_super_admin: false,
-      })
-      .eq("id", userId);
+      }, { onConflict: "id" });
 
-    // Inserir ou atualizar na ministry_members
+    // Inserir ou atualizar na ministry_members (sempre incluindo organization_id)
     const { data: existingMember } = await supabaseAdmin
       .from("ministry_members")
       .select("id")
@@ -166,7 +269,11 @@ serve(async (req) => {
     if (existingMember) {
       await supabaseAdmin
         .from("ministry_members")
-        .update({ role: "member", functions: functions })
+        .update({
+          organization_id: invite.organization_id,
+          role: "member",
+          functions: selectedFunctions,
+        })
         .eq("id", existingMember.id);
     } else {
       await supabaseAdmin.from("ministry_members").insert({
@@ -174,7 +281,7 @@ serve(async (req) => {
         ministry_id: invite.ministry_id,
         role: isFirstMember ? "admin" : "member",
         organization_id: invite.organization_id,
-        functions: functions,
+        functions: selectedFunctions,
       });
     }
 
@@ -195,6 +302,7 @@ serve(async (req) => {
     )
 
   } catch (error: any) {
+    console.error('[accept-invite] Critical error:', error);
     return new Response(
       JSON.stringify({ success: false, message: 'Erro interno ao processar convite.' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }

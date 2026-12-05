@@ -19,11 +19,13 @@ import {
   validateInviteToken,
   registerWithInvite,
   getSupabase,
-  joinMinistry,
+  acceptInviteForAuthenticatedUser,
   registerWithGoogleInvite,
   processGoogleInviteAfterRedirect,
-  clearPendingInvite,
+  formatInviteWhatsapp,
+  isValidInviteWhatsapp,
 } from "../services/supabaseService";
+import { useSession } from "../context/SessionContext";
 import { isValidEmail } from "../utils/validation";
 
 interface Props {
@@ -32,6 +34,7 @@ interface Props {
 }
 
 export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
+  const { refreshSession } = useSession();
   const [status, setStatus] = useState<
     "loading" | "valid" | "invalid" | "success" | "network_error"
   >("loading");
@@ -112,6 +115,11 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
           const result = await processGoogleInviteAfterRedirect();
           if (result.success) {
             setStatus('success');
+            try {
+              await refreshSession();
+            } catch {
+              // ignore session refresh warning
+            }
             // Limpar a URL
             try {
               const url = new URL(window.location.href);
@@ -120,7 +128,7 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
             } catch (_e) {
               // ignore
             }
-            setTimeout(() => onClear(), 2000);
+            setTimeout(() => onClear(), 1200);
           } else {
             setErrorMsg(result.message || 'Erro ao processar convite com Google.');
           }
@@ -145,6 +153,8 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
     setSelectedRoles(newRoles);
   };
 
+  const requiresRoleSelection = availableRoles.length > 0;
+
   const isFormValid =
     name.trim().length > 0 &&
     isValidEmail(email) &&
@@ -152,7 +162,7 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
     password === confirmPass &&
     whatsapp.trim().length > 0 &&
     birthDate.length > 0 &&
-    selectedRoles.length > 0;
+    (!requiresRoleSelection || selectedRoles.length > 0);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,15 +173,18 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
     }
 
     if (!isFormValid) {
-      setErrorMsg("Preencha todos os campos e selecione ao menos uma função.");
+      setErrorMsg(
+        requiresRoleSelection
+          ? "Preencha todos os campos e selecione ao menos uma função."
+          : "Preencha todos os campos obrigatórios.",
+      );
       return;
     }
 
     setRegistering(true);
     setErrorMsg("");
 
-    const whatsappRegex = /^\(\d{2}\) \d{5}-\d{4}$/;
-    if (whatsapp && !whatsappRegex.test(whatsapp)) {
+    if (whatsapp && !isValidInviteWhatsapp(whatsapp)) {
       setErrorMsg("Formato de WhatsApp inválido. Use (DD) XXXXX-XXXX");
       setRegistering(false);
       return;
@@ -190,6 +203,12 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
       if (res.success) {
         setStatus("success");
 
+        try {
+          await refreshSession();
+        } catch {
+          // ignore
+        }
+
         // Limpar a URL após o sucesso (validação e uso concluídos)
         try {
           const url = new URL(window.location.href);
@@ -201,7 +220,7 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
 
         setTimeout(() => {
           onClear();
-        }, 2000);
+        }, 1200);
       } else if ((res as any).isExistingUser) {
         setIsExistingUser(true);
         setLoginEmail(email);
@@ -226,26 +245,29 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
     setErrorMsg("");
 
     const sb = getSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setLoginLoading(false);
+      return;
+    }
 
     try {
       const { error: loginError } = await sb.auth.signInWithPassword({
-        email: loginEmail,
+        email: loginEmail.trim().toLowerCase(),
         password: loginPassword,
       });
 
       if (loginError) throw loginError;
 
-      // Se sucesso: aceitar convite
-      await joinMinistry(
-        inviteData.ministryId,
-        inviteData.orgId,
+      const acceptRes = await acceptInviteForAuthenticatedUser(
+        token,
         selectedRoles,
-        true,
       );
 
-      // Marcar token como usado
-      await sb.from("invite_tokens").update({ used: true }).eq("token", token);
+      if (!acceptRes.success) {
+        throw new Error(acceptRes.message || "Erro ao aceitar convite.");
+      }
+
+      await refreshSession();
 
       setStatus("success");
       onClear(); // Limpar convite da URL
@@ -517,15 +539,7 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
                     type="tel"
                     value={whatsapp}
                     onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, "");
-                      if (val.length <= 11) {
-                        let formatted = val;
-                        if (val.length > 2)
-                          formatted = `(${val.slice(0, 2)}) ${val.slice(2)}`;
-                        if (val.length > 7)
-                          formatted = `(${val.slice(0, 2)}) ${val.slice(2, 7)}-${val.slice(7)}`;
-                        setWhatsapp(formatted);
-                      }
+                      setWhatsapp(formatInviteWhatsapp(e.target.value));
                     }}
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-4 py-3 text-white outline-none focus:ring-1 focus:ring-ministral-500 text-sm"
                     placeholder="(00) 00000-0000"
@@ -588,12 +602,9 @@ export const InviteScreen: React.FC<Props> = ({ token, onClear }) => {
                     })}
                   </div>
                 ) : (
-                  <div className="text-center p-4">
-                    <p className="text-xs text-red-400 italic mb-2">
-                      Este ministério não possui funções cadastradas.
-                    </p>
-                    <p className="text-[10px] text-zinc-500">
-                      Contate o administrador para configurar as funções.
+                  <div className="text-center p-3">
+                    <p className="text-xs text-zinc-400">
+                      Você entrará no ministério e suas funções poderão ser definidas no seu perfil ou pela liderança.
                     </p>
                   </div>
                 )}

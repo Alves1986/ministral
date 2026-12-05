@@ -1,4 +1,4 @@
-import { getSupabase } from "./client";
+import { getSupabase, getSupabaseAnonHeaders } from "./client";
 import { notifySuperAdmins } from "./notifications";
 import { log } from "../../utils/logger";
 import { setSavedLocalUserFunctions } from "../../utils/swapUtils";
@@ -73,27 +73,132 @@ export const registerWithGoogleInvite = async (
 };
 
 /**
- * Processa o convite pendente após o redirect do Google OAuth.
- * Chamado pelo App.tsx quando detecta um pending_invite_token + usuário logado.
+ * Formata telefone/WhatsApp brasileiro aceitando 10 ou 11 dígitos:
+ * (DD) XXXX-XXXX ou (DD) XXXXX-XXXX
  */
-export const processGoogleInviteAfterRedirect = async (): Promise<{
+export const formatInviteWhatsapp = (raw: string): string => {
+  const digits = String(raw || "").replace(/\D/g, "").slice(0, 11);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+};
+
+/**
+ * Valida WhatsApp formatado com 10 ou 11 dígitos: (DD) XXXX-XXXX ou (DD) XXXXX-XXXX
+ */
+export const isValidInviteWhatsapp = (value: string): boolean => {
+  return /^\(\d{2}\) \d{4,5}-\d{4}$/.test(String(value || "").trim());
+};
+
+function parseInviteLabelMetadata(rawLabel?: string | null): {
+  ministry_name?: string;
+  roles?: string[];
+} {
+  if (!rawLabel) return {};
+  try {
+    if (rawLabel.trim().startsWith("{")) {
+      const parsed = JSON.parse(rawLabel);
+      return {
+        ministry_name:
+          typeof parsed.ministry_name === "string" ? parsed.ministry_name : undefined,
+        roles: Array.isArray(parsed.roles) ? parsed.roles : undefined,
+      };
+    }
+  } catch {
+    // Label simples legado
+  }
+  return { ministry_name: rawLabel };
+}
+
+const isVitestEnv = (): boolean =>
+  typeof process !== "undefined" && Boolean(process.env?.VITEST);
+
+/**
+ * Aceita um convite para um usuário já autenticado (Google OAuth ou login em conta existente).
+ * Prioriza execução administrativa server-side (/api/invite/accept ou Edge Function accept-invite)
+ * e mantém fallback resiliente caso o ambiente ainda esteja na versão anterior da Edge Function.
+ */
+export const acceptInviteForAuthenticatedUser = async (
+  token: string,
+  selectedRoles: string[] = [],
+): Promise<{
   success: boolean;
   message?: string;
 }> => {
   const sb = getSupabase();
   if (!sb) return { success: false, message: "Supabase não inicializado." };
 
-  const pendingToken = localStorage.getItem('pending_invite_token');
-  const pendingRoles = localStorage.getItem('pending_invite_roles');
-
-  if (!pendingToken) return { success: false, message: "Nenhum convite pendente." };
+  const cleanToken = String(token || "").trim();
+  if (!cleanToken) return { success: false, message: "Token de convite inválido." };
 
   try {
-    // 1. Validar o token de convite
+    const {
+      data: { session },
+    } = await sb.auth.getSession();
+    const accessToken = session?.access_token || "";
+
+    // 1. Tentar rota serverless Vercel (/api/invite/accept) quando em runtime real
+    if (!isVitestEnv() && typeof fetch !== "undefined" && accessToken) {
+      try {
+        const apiRes = await fetch("/api/invite/accept", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            mode: "authenticated",
+            token: cleanToken,
+            accessToken,
+            functions: selectedRoles,
+          }),
+        });
+        if (apiRes.ok) {
+          const apiJson = await apiRes.json();
+          if (apiJson && !apiJson.fallback_required) {
+            return apiJson;
+          }
+        }
+      } catch {
+        // Prosseguir para Edge Function
+      }
+    }
+
+    // 2. Tentar Edge Function accept-invite em modo autenticado
+    if (accessToken) {
+      const anonHeaders = getSupabaseAnonHeaders();
+      const { data: fnData, error: fnError } = await sb.functions.invoke(
+        "accept-invite",
+        {
+          body: {
+            mode: "authenticated",
+            token: cleanToken,
+            accessToken,
+            functions: selectedRoles,
+          },
+          ...(anonHeaders ? { headers: anonHeaders } : {}),
+        },
+      );
+
+      if (!fnError && fnData && fnData.message !== "Dados incompletos") {
+        if (fnData.success) {
+          return { success: true };
+        }
+        return {
+          success: false,
+          message: fnData.message || "Não foi possível aceitar o convite.",
+        };
+      }
+    }
+
+    // 3. Fallback direto via cliente autenticado (compatibilidade com Edge Function legada)
     const { data: invite, error: inviteError } = await sb
-      .from('invite_tokens')
-      .select('*')
-      .eq('token', pendingToken)
+      .from("invite_tokens")
+      .select("*")
+      .eq("token", cleanToken)
       .maybeSingle();
 
     if (
@@ -102,109 +207,144 @@ export const processGoogleInviteAfterRedirect = async (): Promise<{
       invite.used ||
       new Date() > new Date(invite.expires_at)
     ) {
-      clearPendingInvite();
-      return { success: false, message: "Convite inválido ou já usado." };
+      return { success: false, message: "Convite inválido ou já utilizado." };
     }
 
-    // 2. Obter usuário logado
-    const { data: { user } } = await sb.auth.getUser();
+    const {
+      data: { user },
+    } = await sb.auth.getUser();
     if (!user) {
       return { success: false, message: "Usuário não autenticado." };
     }
 
-    // 3. Aguardar o trigger do Supabase criar o perfil (polling)
-    let profile: Record<string, unknown> | null = null;
-    for (let i = 0; i < 15; i++) {
+    let profile: Record<string, any> | null = null;
+    for (let i = 0; i < 12; i++) {
       const { data } = await sb
-        .from('profiles')
-        .select('id, organization_id, allowed_ministries, is_admin')
-        .eq('id', user.id)
+        .from("profiles")
+        .select("id, name, organization_id, allowed_ministries, is_admin, is_super_admin")
+        .eq("id", user.id)
         .maybeSingle();
       if (data) {
         profile = data;
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 400));
     }
 
-    if (!profile) {
-      clearPendingInvite();
-      return { success: false, message: "Perfil não encontrado após registro." };
-    }
+    const prevAllowed = Array.isArray(profile?.allowed_ministries)
+      ? profile.allowed_ministries.filter(Boolean)
+      : [];
+    const mergedAllowed = Array.from(new Set([...prevAllowed, invite.ministry_id]));
 
-    const roles: string[] = pendingRoles ? JSON.parse(pendingRoles) : [];
-
-    // 4. Atualizar perfil com org e ministério do convite
     const { error: profileError } = await sb
-      .from('profiles')
+      .from("profiles")
       .update({
-        name: user.user_metadata?.full_name || user.user_metadata?.name || profile.name || 'Usuário',
+        name:
+          profile?.name ||
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.email?.split("@")[0] ||
+          "Usuário",
         email: user.email,
-        organization_id: invite.organization_id,
+        organization_id: profile?.organization_id || invite.organization_id,
         ministry_id: invite.ministry_id,
-        allowed_ministries: [invite.ministry_id],
-        is_admin: false,
-        is_super_admin: false,
+        allowed_ministries: mergedAllowed,
+        is_admin: profile?.is_admin ?? false,
+        is_super_admin: profile?.is_super_admin ?? false,
       })
-      .eq('id', user.id);
+      .eq("id", user.id);
 
     if (profileError) {
-      console.error('[processGoogleInviteAfterRedirect] Erro ao atualizar perfil:', profileError);
-      clearPendingInvite();
-      return { success: false, message: 'Erro ao configurar perfil: ' + profileError.message };
+      console.error("[acceptInviteForAuthenticatedUser] Erro ao atualizar perfil:", profileError);
+      return {
+        success: false,
+        message: "Erro ao configurar perfil: " + profileError.message,
+      };
     }
 
-    // 5. Vincular ao ministério (upsert para segurança)
     const { data: existingMember } = await sb
-      .from('ministry_members')
-      .select('id')
-      .eq('profile_id', user.id)
-      .eq('ministry_id', invite.ministry_id)
+      .from("ministry_members")
+      .select("id, functions")
+      .eq("profile_id", user.id)
+      .eq("ministry_id", invite.ministry_id)
       .maybeSingle();
 
     if (existingMember) {
       await sb
-        .from('ministry_members')
-        .update({ role: 'member', functions: roles })
-        .eq('id', existingMember.id);
+        .from("ministry_members")
+        .update({
+          organization_id: invite.organization_id,
+          functions:
+            selectedRoles.length > 0
+              ? selectedRoles
+              : existingMember.functions || [],
+        })
+        .eq("id", existingMember.id);
     } else {
-      const { error: memberError } = await sb.from('ministry_members').insert({
+      const { error: memberError } = await sb.from("ministry_members").insert({
         profile_id: user.id,
         ministry_id: invite.ministry_id,
-        role: 'member',
-        functions: roles,
+        organization_id: invite.organization_id,
+        role: "member",
+        functions: selectedRoles,
       });
       if (memberError) {
-        console.error('[processGoogleInviteAfterRedirect] Erro ao vincular membro:', memberError);
-        clearPendingInvite();
-        return { success: false, message: 'Erro ao vincular ao ministério: ' + memberError.message };
+        console.error("[acceptInviteForAuthenticatedUser] Erro ao vincular membro:", memberError);
+        return {
+          success: false,
+          message: "Erro ao vincular ao ministério: " + memberError.message,
+        };
       }
     }
 
-    // 6. Marcar token como usado
     await sb
-      .from('invite_tokens')
+      .from("invite_tokens")
       .update({ used: true })
-      .eq('token', pendingToken);
+      .eq("token", cleanToken);
 
-    // 7. Notificar super admins
     await notifySuperAdmins(
-      'Novo Membro Registrado (Google)',
-      `O usuário ${user.user_metadata?.full_name || user.email} se registrou via Google com convite.`,
-      'members',
+      "Novo Membro Registrado via Convite",
+      `O usuário ${user.user_metadata?.full_name || user.email} entrou no ministério por link de convite.`,
+      "members",
       invite.ministry_id,
       invite.organization_id,
     );
 
-    // 8. Limpar localStorage
-    clearPendingInvite();
-
     return { success: true };
   } catch (err: unknown) {
-    console.error('[processGoogleInviteAfterRedirect] Erro crítico:', err);
-    clearPendingInvite();
-    return { success: false, message: err instanceof Error ? err.message : 'Erro desconhecido.' };
+    console.error("[acceptInviteForAuthenticatedUser] Erro crítico:", err);
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : "Erro desconhecido.",
+    };
   }
+};
+
+/**
+ * Processa o convite pendente após o redirect do Google OAuth.
+ * Chamado quando detecta um pending_invite_token + usuário logado.
+ */
+export const processGoogleInviteAfterRedirect = async (): Promise<{
+  success: boolean;
+  message?: string;
+}> => {
+  const pendingToken = localStorage.getItem("pending_invite_token");
+  const pendingRoles = localStorage.getItem("pending_invite_roles");
+
+  if (!pendingToken) {
+    return { success: false, message: "Nenhum convite pendente." };
+  }
+
+  let roles: string[] = [];
+  try {
+    roles = pendingRoles ? JSON.parse(pendingRoles) : [];
+  } catch {
+    roles = [];
+  }
+
+  const result = await acceptInviteForAuthenticatedUser(pendingToken, roles);
+  clearPendingInvite();
+  return result;
 };
 
 /** Limpa dados de convite pendente do localStorage */
@@ -381,7 +521,29 @@ export const createInviteToken = async (
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    const payload = {
+    // Buscar funções cadastradas no ministério para gravar nos metadados do convite (resiliência offline/fallback)
+    let serializedLabel: string | null = label || null;
+    try {
+      const { data: settingsData } = await sb
+        .from("ministry_settings")
+        .select("roles, display_name")
+        .eq("ministry_id", ministryId)
+        .eq("organization_id", orgId)
+        .maybeSingle();
+
+      const resolvedMinistryName = label || settingsData?.display_name || undefined;
+      const rolesList = Array.isArray(settingsData?.roles) ? settingsData.roles : [];
+      if (resolvedMinistryName || rolesList.length > 0) {
+        serializedLabel = JSON.stringify({
+          ministry_name: resolvedMinistryName,
+          roles: rolesList,
+        });
+      }
+    } catch {
+      // Se falhar a leitura opcional de roles, segue normalmente
+    }
+
+    const payload: Record<string, unknown> = {
       token,
       organization_id: orgId,
       ministry_id: ministryId,
@@ -389,6 +551,9 @@ export const createInviteToken = async (
       expires_at: expiresAt.toISOString(),
       used: false,
     };
+    if (serializedLabel) {
+      payload.label = serializedLabel;
+    }
 
     const { error } = await sb.from("invite_tokens").insert(payload);
 
@@ -397,7 +562,7 @@ export const createInviteToken = async (
       return { success: false, message: error.message };
     }
 
-    const url = `${window.location.origin}?invite=${token}`;
+    const url = `${window.location.origin}/?invite=${token}`;
     return { success: true, url };
   } catch (err: any) {
     console.error("[createInviteToken] Critical error:", err);
@@ -412,16 +577,111 @@ export const validateInviteToken = async (token: string) => {
   const sb = getSupabase();
   if (!sb) return { valid: false, message: "Erro de conexão com o servidor." };
 
+  const cleanToken = String(token || "").trim();
+  if (!cleanToken) {
+    return { valid: false, message: "Convite inválido ou expirado." };
+  }
+
+  const mapInvitePayload = (raw: any) => ({
+    token: raw.token || cleanToken,
+    orgId: raw.organization_id || raw.orgId,
+    organizationName: raw.organization_name || raw.organizationName,
+    ministryId: raw.ministry_id || raw.ministryId,
+    ministryName: raw.ministry_name || raw.ministryName || "Ministério",
+    ministry_functions: raw.ministry_functions || raw.roles || [],
+  });
+
   try {
+    // 1. Tentar rota serverless (/api/invite/validate) em runtime web
+    if (!isVitestEnv() && typeof fetch !== "undefined") {
+      try {
+        const apiRes = await fetch("/api/invite/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: cleanToken }),
+        });
+        if (apiRes.ok) {
+          const apiJson = await apiRes.json();
+          if (apiJson && !apiJson.fallback_required && typeof apiJson.valid === "boolean") {
+            if (!apiJson.valid) {
+              return {
+                valid: false,
+                message: apiJson.message || "Convite inválido ou expirado.",
+              };
+            }
+            return {
+              valid: true,
+              data: mapInvitePayload(apiJson.data || {}),
+            };
+          }
+        }
+      } catch {
+        // Prosseguir para Edge Function / RPC
+      }
+    }
+
+    // 2. Chamar Edge Function validate-invite com chave anon explícita
+    //    (evita erro 401 caso o navegador tenha JWT antigo expirado e contorna bloqueio 42501 na RPC)
+    const anonHeaders = getSupabaseAnonHeaders();
+    const { data: fnRes, error: fnError } = await sb.functions.invoke(
+      "validate-invite",
+      {
+        body: { token: cleanToken },
+        ...(anonHeaders ? { headers: anonHeaders } : {}),
+      },
+    );
+
+    if (!fnError && fnRes && typeof fnRes.valid === "boolean") {
+      if (!fnRes.valid) {
+        return {
+          valid: false,
+          message: fnRes.message || "Convite inválido ou expirado.",
+        };
+      }
+
+      const mapped = mapInvitePayload(fnRes.data || {});
+
+      // Se a Edge Function remota ainda não retornou as funções do ministério,
+      // enriquecer via metadados de invite_tokens.label caso disponíveis
+      if (!mapped.ministry_functions || mapped.ministry_functions.length === 0) {
+        try {
+          const { data: tokenRow } = await sb
+            .from("invite_tokens")
+            .select("label")
+            .eq("token", cleanToken)
+            .maybeSingle();
+          const labelMeta = parseInviteLabelMetadata(tokenRow?.label);
+          if (labelMeta.roles && labelMeta.roles.length > 0) {
+            mapped.ministry_functions = labelMeta.roles;
+          }
+          if (
+            (!mapped.ministryName || mapped.ministryName === "Ministério") &&
+            labelMeta.ministry_name
+          ) {
+            mapped.ministryName = labelMeta.ministry_name;
+          }
+        } catch {
+          // Segue sem falha
+        }
+      }
+
+      return {
+        valid: true,
+        data: mapped,
+      };
+    }
+
+    // 3. Fallback para RPC validate_invite
     const { data: invite, error } = await sb.rpc("validate_invite", {
-      p_token: token,
+      p_token: cleanToken,
     });
 
     if (error) {
+      const errMsg = (error.message || fnError?.message || "").toLowerCase();
       const isNetworkError =
-        error.message?.toLowerCase().includes("fetch") ||
-        error.message?.toLowerCase().includes("network") ||
-        !navigator.onLine;
+        errMsg.includes("fetch") ||
+        errMsg.includes("network") ||
+        (typeof navigator !== "undefined" && !navigator.onLine);
 
       return {
         valid: false,
@@ -438,19 +698,13 @@ export const validateInviteToken = async (token: string) => {
 
     return {
       valid: true,
-      data: {
-        ministryId: invite.ministry_id,
-        orgId: invite.organization_id,
-        token: token,
-        ministryName: invite.ministry_name,
-        ministry_functions: invite.roles || invite.ministry_functions,
-      },
+      data: mapInvitePayload(invite),
     };
   } catch (e: any) {
     const isNetworkError =
       e.message?.toLowerCase().includes("fetch") ||
       e.message?.toLowerCase().includes("network") ||
-      !navigator.onLine;
+      (typeof navigator !== "undefined" && !navigator.onLine);
 
     return {
       valid: false,
@@ -466,34 +720,65 @@ export const registerWithInvite = async (token: string, userData: any) => {
   const sb = getSupabase();
   if (!sb) return { success: false };
 
+  const cleanToken = String(token || "").trim();
+  const requestBody = {
+    mode: "register",
+    token: cleanToken,
+    email: String(userData.email || "").trim().toLowerCase(),
+    password: userData.password,
+    name: String(userData.name || "").trim(),
+    whatsapp: userData.whatsapp || null,
+    birthDate: userData.birthDate || null,
+    functions: userData.roles || userData.ministry_functions || [],
+  };
+
   try {
-    const { data, error } = await sb.functions.invoke("accept-invite", {
-      body: {
-        token,
-        email: userData.email,
-        password: userData.password,
-        name: userData.name,
-        whatsapp: userData.whatsapp,
-        birthDate: userData.birthDate,
-        functions: userData.roles || userData.ministry_functions || [],
-      },
-    });
+    let responseData: any = null;
 
-    if (error) {
-      console.error("[registerWithInvite] Edge function error:", error);
-      return {
-        success: false,
-        message: error.message || "Erro desconhecido ao processar convite.",
-      };
+    // 1. Tentar rota serverless (/api/invite/accept) quando disponível
+    if (!isVitestEnv() && typeof fetch !== "undefined") {
+      try {
+        const apiRes = await fetch("/api/invite/accept", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestBody),
+        });
+        if (apiRes.ok) {
+          const apiJson = await apiRes.json();
+          if (apiJson && !apiJson.fallback_required) {
+            responseData = apiJson;
+          }
+        }
+      } catch {
+        // Fallback para Edge Function
+      }
     }
 
-    if (data && data.success === false) {
-      return data; // Pode conter isExistingUser, message, etc.
+    // 2. Fallback / Caminho padrão via Edge Function accept-invite com chave anon explícita
+    if (!responseData) {
+      const anonHeaders = getSupabaseAnonHeaders();
+      const { data, error } = await sb.functions.invoke("accept-invite", {
+        body: requestBody,
+        ...(anonHeaders ? { headers: anonHeaders } : {}),
+      });
+
+      if (error) {
+        console.error("[registerWithInvite] Edge function error:", error);
+        return {
+          success: false,
+          message: error.message || "Erro desconhecido ao processar convite.",
+        };
+      }
+      responseData = data;
     }
 
-    // Se sucesso, vamos tentar fazer login imediatamente para que o usuário já entre na plataforma
+    if (responseData && responseData.success === false) {
+      return responseData; // Pode conter isExistingUser, message, etc.
+    }
+
+    // Fazer login imediatamente para que o novo membro já entre autenticado no painel
     const { error: signInError } = await sb.auth.signInWithPassword({
-      email: userData.email,
+      email: requestBody.email,
       password: userData.password,
     });
 

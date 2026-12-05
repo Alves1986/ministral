@@ -54,6 +54,19 @@ if (!supabase) {
 export const getSupabase = () => supabase;
 
 /**
+ * Retorna cabeçalhos explícitos com a chave pública (anon) para chamadas
+ * a Edge Functions públicas (validate-invite, accept-invite), evitando 401
+ * caso exista um JWT expirado salvo no localStorage do navegador.
+ */
+export const getSupabaseAnonHeaders = (): Record<string, string> | undefined => {
+    if (!envKey) return undefined;
+    return {
+        apikey: envKey,
+        Authorization: `Bearer ${envKey}`,
+    };
+};
+
+/**
  * Wrapper para chamadas do Supabase que garante tratamento de erro padronizado.
  * Em uma implementação real, isso poderia disparar eventos para um sistema de Toasts global.
  */

@@ -71,18 +71,17 @@
 ---
 
 ## 6. Contexto da Última Sessão
-- **Data**: 24/11/2026
+- **Data**: 04/12/2026
 - **Realizações**:
-  1. **Liberação de 3 Meses Free no Plano Enterprise para Novas Organizações**:
-     - **Políticas e Regras de Negócio (`utils/planPolicy.ts`)**: Adicionados `DEFAULT_NEW_ORG_PLAN = 'enterprise'`, `DEFAULT_TRIAL_MONTHS = 3`, funções utilitárias `calculateNewOrgTrialEndsAt`, `getDaysRemainingInTrial` e `isTrialExpired`.
-     - **Fluxo de Registro (`services/supabase/auth.ts`)**: No método `registerNewOrganization`, após criação do tenant (`setup_new_tenant`), a nova organização é atualizada imediatamente com `plan_type = 'enterprise'`, `billing_status = 'trial'`, `trial_ends_at = NOW() + 3 meses`, `payment_gateway = 'asaas'`, `ai_tier = 'enterprise'`, `ai_weekly_limit = 999999`, `ai_allowed_models = 'all'` e `ai_enabled = true`.
-     - **Controle de Acesso e Sessão (`context/SessionContext.tsx`)**: Ajustada verificação de trial para respeitar organizações em degustação do plano Enterprise (com acesso total sem restrições durante os 3 meses e bloqueio de faturamento apenas se o prazo expirar sem assinatura ativa).
-     - **Interface de Planos & Onboarding (`components/PlanScreen.tsx`, `components/OnboardingScreen.tsx`, `components/RegisterOrganizationScreen.tsx`, `components/SuperAdminDashboard.tsx`)**: Exibição da faixa de degustação do Plano Enterprise (com contagem regressiva de dias restantes e barra de progresso de 90 dias), badges informativos nas telas de cadastro de nova organização e suporte ao plano Enterprise por padrão ao criar org no Super Admin. Atualizado também e-mail de suporte para `suporte@ministral.app`.
-     - **Migração do Banco de Dados (`supabase/migrations/20261124_new_orgs_enterprise_trial_3_months.sql`)**: Alterados defaults das colunas da tabela `organizations` e adicionado trigger `trg_set_new_org_enterprise_trial` (`BEFORE INSERT`) para garantir que qualquer inserção no banco receba Enterprise + 3 meses por padrão.
-     - **Testes Unitários Automatizados (`tests/newOrgEnterpriseTrial.test.ts`)**: Cobertura completa de cálculo de 3 meses, expiração de trial, limites de Enterprise e validação de chamada do cadastro com Vitest (6/6 testes aprovados).
+  1. **Correção Completa do Link de Convite de Membros (`?invite=TOKEN`)**:
+     - **Causa Raiz**: A chamada `sb.rpc("validate_invite")` falhava com HTTP `401` (`42501: permission denied for function validate_invite`) para visitantes anônimos (`anon`). Além disso, tokens JWT expirados no `localStorage` podiam gerar `401 Invalid JWT` no Edge Gateway, a Edge Function `validate-invite` não retornava `ministry_settings.roles` (bloqueando o botão *Finalizar Cadastro* quando `availableRoles` ficava vazio), e o fluxo de aceite autenticado (Google OAuth / conta existente) dependia de mutações client-side sujeitas a RLS e sem `organization_id` em `ministry_members`.
+     - **Endpoints Serverless & Edge Functions (`api/invite/validate.ts`, `api/invite/accept.ts`, `server.ts`, `supabase/functions/validate-invite/index.ts`, `supabase/functions/accept-invite/index.ts`, `supabase/config.toml`)**: Validação e aceite server-side via `service_role`/`secret_key` retornando `roles` do ministério, suporte a `mode: 'authenticated'` (Google OAuth e contas existentes preservando `allowed_ministries` e gravando `organization_id` em `ministry_members`), sanitização de `birth_date` vazio e `verify_jwt = false` no `config.toml`.
+     - **Serviços e UI (`services/supabase/client.ts`, `services/supabase/auth.ts`, `services/supabase/ministries.ts`, `context/SessionContext.tsx`, `components/InviteScreen.tsx`)**: Cadeia resiliente (`/api/invite/*` → Edge Function com `getSupabaseAnonHeaders()` explícito → fallback RPC/metadados em `invite_tokens.label`), desbloqueio de cadastro caso o ministério ainda não tenha funções configuradas, suporte a WhatsApp de 10 e 11 dígitos, proteção em `SessionContext` contra logout prematuro durante `?invite=` e `refreshSession()` imediato após aceite.
+     - **Migração SQL (`supabase/migrations/20261204_fix_invite_rpc_and_permissions.sql`)**: Recria `public.validate_invite(TEXT)` com `SECURITY DEFINER`, `SET search_path = public` (retornando `roles`) e restaura `GRANT EXECUTE` para `anon, authenticated, service_role`.
+     - **Testes Automatizados (`tests/inviteFlow.test.ts`)**: 7 novos testes cobrindo validação com RPC bloqueada (401), fallback RPC, expiração, cadastro, aceite autenticado (Google/login) e formatação de WhatsApp.
 - **Validação**:
+  - `npx vitest run`: 26 suítes / 136 testes aprovados.
   - `npx tsc --noEmit`: 0 erros.
-  - `npx vitest run`: 25 suítes / 129 testes aprovados.
-  - `npm run build`: bundles, chunks e Service Worker PWA gerados com sucesso.
-- **Próximo Passo**: Aplicar a migração `20261124_new_orgs_enterprise_trial_3_months.sql` no Supabase e registrar o webhook inbound do Resend.
+  - `npm run build`: bundles e Service Worker PWA gerados com sucesso.
+- **Próximo Passo**: Aplicar `supabase/migrations/20261204_fix_invite_rpc_and_permissions.sql` no SQL Editor do Supabase (opcional para restaurar também a RPC nativa) e garantir `SUPABASE_SECRET_KEY` configurada na Vercel.
 

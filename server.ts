@@ -62,6 +62,16 @@ async function startServer() {
     return sendHandler(req, res);
   });
 
+  app.post("/api/invite/validate", async (req, res) => {
+    const { default: validateInviteHandler } = await import("./api/invite/validate.ts");
+    return validateInviteHandler(req, res);
+  });
+
+  app.post("/api/invite/accept", async (req, res) => {
+    const { default: acceptInviteHandler } = await import("./api/invite/accept.ts");
+    return acceptInviteHandler(req, res);
+  });
+
   app.post("/api/ai/schedule", async (req, res) => {
     try {
       const { occurrences, roles, members, availability, existingAssignments, rules, model } = req.body;

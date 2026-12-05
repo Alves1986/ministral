@@ -8,6 +8,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://ministral.app',
   'https://www.ministral.app',
   'https://app.ministral.app',
+  'https://ministral.vercel.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ]);
@@ -20,6 +21,22 @@ function getCorsHeaders(req: Request) {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Vary': 'Origin',
   };
+}
+
+function parseLabelMetadata(rawLabel?: string | null): { ministry_name?: string; roles?: string[] } {
+  if (!rawLabel) return {};
+  try {
+    if (rawLabel.trim().startsWith('{')) {
+      const parsed = JSON.parse(rawLabel);
+      return {
+        ministry_name: typeof parsed.ministry_name === 'string' ? parsed.ministry_name : undefined,
+        roles: Array.isArray(parsed.roles) ? parsed.roles : undefined,
+      };
+    }
+  } catch {
+    // Label simples legado
+  }
+  return { ministry_name: rawLabel };
 }
 
 serve(async (req) => {
@@ -47,9 +64,10 @@ serve(async (req) => {
     const { data: invite, error: inviteError } = await supabaseAdmin
       .from('invite_tokens')
       .select(`
-        token, organization_id, ministry_id,
+        token, organization_id, ministry_id, label,
         expires_at, used,
-        organization_ministries!ministry_id (label)
+        organization_ministries!ministry_id (label),
+        organizations!organization_id (name)
       `)
       .eq('token', token)
       .maybeSingle()
@@ -71,22 +89,42 @@ serve(async (req) => {
       )
     }
 
+    const { data: settings } = await supabaseAdmin
+      .from('ministry_settings')
+      .select('roles, display_name')
+      .eq('ministry_id', invite.ministry_id)
+      .maybeSingle()
+
+    const labelMeta = parseLabelMetadata((invite as any).label);
+    const ministryName =
+      (invite as any).organization_ministries?.label ||
+      settings?.display_name ||
+      labelMeta.ministry_name ||
+      'Ministério';
+    const roles: string[] = Array.isArray(settings?.roles)
+      ? settings.roles
+      : labelMeta.roles || [];
+
     return new Response(
       JSON.stringify({
         valid: true,
         data: {
           token: invite.token,
           organization_id: invite.organization_id,
+          organization_name: (invite as any).organizations?.name || undefined,
           ministry_id: invite.ministry_id,
-          ministry_name: invite.organization_ministries?.label
+          ministry_name: ministryName,
+          ministry_functions: roles,
+          roles,
         }
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     )
 
-  } catch (error) {
+  } catch (error: any) {
+    console.error('[validate-invite] Error:', error);
     return new Response(
-      JSON.stringify({ valid: false, message: error.message }),
+      JSON.stringify({ valid: false, message: error?.message || 'Erro interno ao validar convite.' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
     )
   }

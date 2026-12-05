@@ -174,8 +174,11 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
             if (!orgId) {
                 isProcessingRef.current = false;
                 
-                // Verifica se há um convite pendente (cadastro via Google OAuth em andamento)
-                const hasPendingInvite = localStorage.getItem('pending_invite_token');
+                // Verifica se há um convite pendente (cadastro via Google OAuth ou link ?invite= em andamento)
+                const urlInviteToken = typeof window !== 'undefined'
+                    ? new URLSearchParams(window.location.search).get('invite')
+                    : null;
+                const hasPendingInvite = localStorage.getItem('pending_invite_token') || urlInviteToken;
                 
                 if (hasPendingInvite) {
                     console.log("[SessionProvider] Conta sem org, mas convite pendente detectado. Aguardando processamento...");
