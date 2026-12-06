@@ -1,7 +1,12 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  resolveLegalDocFromUrl,
+  LegalStandalonePage,
+  LegalDocType,
+} from './components/LegalDocuments';
 import './index.css';
 
 // SW controllerchange: quando o novo Service Worker assume após update,
@@ -42,13 +47,33 @@ window.addEventListener('error', (event) => {
   }
 });
 
+const RootRouter: React.FC = () => {
+  const [legalDoc, setLegalDoc] = useState<LegalDocType>(() =>
+    resolveLegalDocFromUrl(),
+  );
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setLegalDoc(resolveLegalDocFromUrl());
+    };
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
+  }, []);
+
+  if (legalDoc === 'privacy' || legalDoc === 'terms') {
+    return <LegalStandalonePage initialType={legalDoc} />;
+  }
+
+  return <App />;
+};
+
 const rootElement = document.getElementById('root');
 if (rootElement) {
   const root = createRoot(rootElement);
   root.render(
     <React.StrictMode>
       <ErrorBoundary>
-        <App />
+        <RootRouter />
       </ErrorBoundary>
     </React.StrictMode>
   );

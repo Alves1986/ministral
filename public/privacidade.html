@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f1f3d" />
+    <title>Política de Privacidade — Ministral</title>
+    <meta
+      name="description"
+      content="Política de Privacidade e Proteção de Dados (LGPD e Google API Limited Use Policy) da plataforma Ministral."
+    />
+    <link rel="canonical" href="https://ministral.app/privacidade" />
+    <link rel="icon" href="/branding/favicon-light.png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/branding/favicon-dark.png" media="(prefers-color-scheme: dark)" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --navy: #0f1f3d;
+        --bg: #090d16;
+        --card: #111827;
+        --border: rgba(255, 255, 255, 0.08);
+        --gold: #c9a84c;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        background: radial-gradient(circle at top, #0f1f3d 0%, var(--bg) 55%);
+        color: var(--text);
+        line-height: 1.7;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 28px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+        color: var(--text);
+      }
+      .brand-icon {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: #ffffff;
+        padding: 6px;
+        object-fit: contain;
+      }
+      .brand span {
+        font-weight: 800;
+        font-size: 18px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .nav-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 8px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: none;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        background: rgba(17, 24, 39, 0.7);
+        transition: all 0.2s ease;
+      }
+      .pill:hover {
+        color: #fff;
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+      .pill.active {
+        background: rgba(201, 168, 76, 0.16);
+        color: var(--gold);
+        border-color: rgba(201, 168, 76, 0.45);
+      }
+      main {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 24px;
+        padding: 36px 32px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(201, 168, 76, 0.14);
+        color: var(--gold);
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        margin-bottom: 12px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(24px, 4vw, 32px);
+        letter-spacing: -0.02em;
+      }
+      .updated {
+        color: var(--muted);
+        font-size: 13px;
+        margin: 0 0 28px;
+      }
+      h2 {
+        font-size: 18px;
+        color: #ffffff;
+        margin: 28px 0 10px;
+      }
+      p,
+      li {
+        color: #cbd5e1;
+        font-size: 14.5px;
+      }
+      ul {
+        padding-left: 22px;
+        margin: 8px 0 16px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+      a {
+        color: var(--gold);
+      }
+      .contact-box {
+        margin-top: 20px;
+        padding: 16px 20px;
+        border-radius: 14px;
+        background: rgba(15, 31, 61, 0.55);
+        border: 1px solid rgba(201, 168, 76, 0.25);
+      }
+      footer {
+        margin-top: 28px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      @media (max-width: 600px) {
+        main {
+          padding: 24px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <a class="brand" href="https://ministral.app/">
+          <img class="brand-icon" src="/branding/share-icon.png" alt="Logo Ministral" />
+          <span>Ministral</span>
+        </a>
+        <nav class="nav-pills" aria-label="Navegação legal">
+          <a class="pill active" href="/privacidade">Política de Privacidade</a>
+          <a class="pill" href="/termos">Termos de Uso</a>
+          <a class="pill" href="/">Acessar Aplicativo →</a>
+        </nav>
+      </header>
+
+      <main>
+        <span class="badge">LGPD &amp; Google API Compliance</span>
+        <h1>Política de Privacidade — Ministral</h1>
+        <p class="updated">Última atualização: Dezembro de 2026 · Domínio oficial: https://ministral.app</p>
+
+        <h2>1. Coleta Mínima de Informações (LGPD Art. 6º, III)</h2>
+        <p>
+          O <strong>Ministral</strong> coleta apenas as informações pessoais estritamente necessárias para o
+          funcionamento de escalas, equipes e comunicação ministerial:
+        </p>
+        <ul>
+          <li><strong>Nome completo:</strong> para identificação nas escalas e equipes do ministério.</li>
+          <li><strong>Endereço de e-mail:</strong> para autenticação segura, convites e recuperação de acesso.</li>
+          <li><strong>Telefone / WhatsApp:</strong> para comunicação operacional da equipe e avisos da liderança.</li>
+          <li><strong>Foto de perfil (opcional):</strong> para identificação visual entre os membros da equipe.</li>
+          <li><strong>Registros de disponibilidade:</strong> datas e turnos informados pelo próprio voluntário.</li>
+        </ul>
+
+        <h2>2. Finalidade e Uso das Informações</h2>
+        <p>Seus dados pessoais são utilizados exclusivamente para:</p>
+        <ul>
+          <li>Organização, geração e publicação de escalas de voluntários por ministério.</li>
+          <li>Envio de notificações operacionais sobre eventos, trocas de escala, repertório e comunicados.</li>
+          <li>Gestão administrativa interna da igreja/organização à qual você se vinculou.</li>
+        </ul>
+        <p>
+          Nós <strong>não vendemos, alugamos ou comercializamos</strong> dados pessoais a terceiros para fins
+          publicitários ou de marketing.
+        </p>
+
+        <h2>3. Segurança e Isolamento Multi-Tenant</h2>
+        <p>
+          Os dados são armazenados em infraestrutura segura (Supabase / PostgreSQL) com criptografia em trânsito
+          (HTTPS/TLS) e em repouso, protegidos por políticas de isolamento por organização (Row Level Security — RLS).
+        </p>
+
+        <h2>4. Dados do Google (Google API Services User Data Policy — Limited Use)</h2>
+        <p>
+          O uso e a transferência para qualquer outro aplicativo das informações recebidas das APIs do Google pelo
+          <strong>Ministral</strong> aderem integralmente à
+          <a
+            href="https://developers.google.com/terms/api-services-user-data-policy"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Política de Dados do Usuário dos Serviços de API do Google (Google API Services User Data Policy)
+          </a>, incluindo os requisitos de <strong>Uso Limitado (Limited Use)</strong>.
+        </p>
+        <ul>
+          <li>
+            Ao utilizar o <strong>Login com Google</strong>, acessamos apenas seu nome, endereço de e-mail e foto de
+            perfil para autenticar e identificar sua conta no Ministral.
+          </li>
+          <li>
+            Caso você conecte opcionalmente o <strong>Google Agenda</strong> no seu perfil, o acesso é utilizado
+            exclusivamente para sincronizar suas escalas confirmadas na sua própria agenda pessoal, mediante sua ação.
+          </li>
+          <li>
+            Não compartilhamos nem utilizamos dados obtidos via APIs do Google para treinar modelos públicos ou de
+            terceiros de Inteligência Artificial.
+          </li>
+        </ul>
+
+        <h2>5. Direitos do Titular (LGPD Art. 18)</h2>
+        <p>
+          Você pode acessar, corrigir, exportar seus dados (formatos JSON/CSV) ou solicitar a exclusão definitiva da
+          sua conta a qualquer momento diretamente no aplicativo (menu <em>Meu Perfil</em>) ou entrando em contato com
+          nosso canal de privacidade.
+        </p>
+
+        <h2>6. Contato e Encarregado de Dados (DPO)</h2>
+        <div class="contact-box">
+          <p style="margin: 0;">
+            <strong>Atendimento e Encarregado pelo Tratamento de Dados (DPO):</strong><br />
+            E-mail: <a href="mailto:suporte@ministral.app">suporte@ministral.app</a><br />
+            Site oficial: <a href="https://ministral.app">https://ministral.app</a>
+          </p>
+        </div>
+      </main>
+
+      <footer>
+        &copy; 2026 Ministral — Gestão Ministerial Inteligente para Igrejas ·
+        <a href="/termos">Termos de Uso</a> · <a href="/privacidade">Política de Privacidade</a>
+      </footer>
+    </div>
+  </body>
+</html>

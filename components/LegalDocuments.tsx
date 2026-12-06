@@ -1,7 +1,34 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { X, Shield, FileText, ArrowLeft, Mail } from 'lucide-react';
+import { getSystemLogo } from '../utils/branding';
 
 export type LegalDocType = 'terms' | 'privacy' | null;
+
+/**
+ * Identifica se a URL atual corresponde às rotas públicas diretas
+ * /privacidade (/privacy, ?doc=privacy) ou /termos (/terms, ?doc=terms).
+ */
+export function resolveLegalDocFromUrl(
+  pathname: string = typeof window !== 'undefined' ? window.location.pathname : '',
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+): LegalDocType {
+  const cleanPath = (pathname || '').toLowerCase().replace(/\/+$/, '');
+  if (cleanPath === '/privacidade' || cleanPath === '/privacy') {
+    return 'privacy';
+  }
+  if (cleanPath === '/termos' || cleanPath === '/terms') {
+    return 'terms';
+  }
+
+  if (search) {
+    const params = new URLSearchParams(search);
+    const doc = (params.get('doc') || '').toLowerCase().trim();
+    if (doc === 'privacy' || doc === 'privacidade') return 'privacy';
+    if (doc === 'terms' || doc === 'termos') return 'terms';
+  }
+
+  return null;
+}
 
 const getEnv = (key: string, fallback: string): string => {
   try {
@@ -184,6 +211,118 @@ export const LegalModal: React.FC<Props> = ({ isOpen, type, onClose }) => {
             Entendi
           </button>
         </div>
+      </div>
+    </div>
+  );
+};
+
+// --- PÁGINA PÚBLICA STANDALONE (/privacidade e /termos) ---
+export const LegalStandalonePage: React.FC<{ initialType: 'terms' | 'privacy' }> = ({
+  initialType,
+}) => {
+  const [activeType, setActiveType] = useState<'terms' | 'privacy'>(initialType);
+
+  useEffect(() => {
+    setActiveType(initialType);
+  }, [initialType]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title =
+        activeType === 'privacy'
+          ? 'Política de Privacidade — Ministral'
+          : 'Termos de Uso — Ministral';
+    }
+  }, [activeType]);
+
+  const handleSwitch = (next: 'terms' | 'privacy') => {
+    setActiveType(next);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      const targetPath = next === 'privacy' ? '/privacidade' : '/termos';
+      window.history.pushState({}, '', targetPath);
+    }
+  };
+
+  const pageTitle = activeType === 'privacy' ? 'Política de Privacidade' : 'Termos de Uso';
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white font-sans py-10 px-4 sm:px-6">
+      <div className="max-w-3xl mx-auto">
+        <header className="flex flex-wrap items-center justify-between gap-4 mb-8">
+          <a href="/" className="inline-flex items-center gap-3 group">
+            <div className="w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center overflow-hidden shadow-md">
+              <img
+                src={getSystemLogo('dark')}
+                alt="Logo Ministral"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <span className="text-lg font-black uppercase tracking-widest text-white">
+              Ministral
+            </span>
+          </a>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSwitch('privacy')}
+              className={`px-4 py-2 rounded-full text-xs font-bold border transition-all ${
+                activeType === 'privacy'
+                  ? 'bg-ministral-gold/15 text-ministral-gold border-ministral-gold/40'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              Política de Privacidade
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitch('terms')}
+              className={`px-4 py-2 rounded-full text-xs font-bold border transition-all ${
+                activeType === 'terms'
+                  ? 'bg-ministral-gold/15 text-ministral-gold border-ministral-gold/40'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              Termos de Uso
+            </button>
+            <a
+              href="/"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-ministral-900 hover:bg-ministral-800 text-white border border-white/10 transition-all"
+            >
+              <ArrowLeft size={14} /> Acessar App
+            </a>
+          </div>
+        </header>
+
+        <main className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-10 shadow-2xl">
+          <div className="flex items-center gap-3 pb-5 mb-6 border-b border-zinc-800">
+            <div className="p-2.5 rounded-xl bg-ministral-gold/10 text-ministral-gold">
+              {activeType === 'terms' ? <FileText size={22} /> : <Shield size={22} />}
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-ministral-gold block">
+                Documento Oficial · ministral.app
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-bold text-white">{pageTitle}</h1>
+            </div>
+          </div>
+
+          <div className="dark">
+            <LegalContent type={activeType} />
+          </div>
+        </main>
+
+        <footer className="mt-8 text-center text-xs text-zinc-500 flex flex-wrap items-center justify-center gap-4">
+          <span>&copy; {new Date().getFullYear()} Ministral</span>
+          <span>·</span>
+          <a href="/termos" className="hover:text-ministral-gold underline">
+            Termos de Uso
+          </a>
+          <span>·</span>
+          <a href="/privacidade" className="hover:text-ministral-gold underline">
+            Política de Privacidade
+          </a>
+        </footer>
       </div>
     </div>
   );

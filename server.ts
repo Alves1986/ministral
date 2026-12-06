@@ -52,6 +52,14 @@ async function startServer() {
     res.json({ status: "ok", domain: process.env.APP_DOMAIN || "ministral.app" });
   });
 
+  app.get(["/privacidade", "/privacy"], (_req, res) => {
+    res.sendFile(path.join(__dirname, "public", "privacidade.html"));
+  });
+
+  app.get(["/termos", "/terms"], (_req, res) => {
+    res.sendFile(path.join(__dirname, "public", "termos.html"));
+  });
+
   app.post("/api/email/inbound", async (req, res) => {
     const { default: inboundHandler } = await import("./api/email/inbound.ts");
     return inboundHandler(req, res);

@@ -295,10 +295,11 @@ export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = fal
 
               <div className="mt-8 text-center">
                   <div className="flex justify-center gap-6 mt-2">
-                      <button onClick={() => setLegalDoc('terms')} className="text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200 transition-colors">Termos</button>
-                      <button onClick={() => setLegalDoc('privacy')} className="text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200 transition-colors">Privacidade</button>
+                      <a href="/termos" className="text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200 transition-colors">Termos de Uso</a>
+                      <a href="/privacidade" className="text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200 transition-colors">Política de Privacidade</a>
                   </div>
               </div>
+              <LegalModal isOpen={Boolean(legalDoc)} type={legalDoc} onClose={() => setLegalDoc(null)} />
           </div>
       </div>
     </div>
