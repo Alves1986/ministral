@@ -150,6 +150,21 @@ export default async function handler(req: any, res: any) {
         ? 'enterprise_trial'
         : org.plan_type || null;
 
+    // Consentimento do checkbox do cadastro, gravado em
+    // profiles.whatsapp_opt_in. Consulta separada de propósito: se a
+    // migration 20261212_profiles_whatsapp_opt_in ainda não foi aplicada,
+    // só esta leitura falha e o opt-in vai false — o resto do payload
+    // continua sendo entregue normalmente.
+    let whatsappOptIn = false;
+    const { data: optInRow, error: optInError } = await sb
+      .from('profiles')
+      .select('whatsapp_opt_in')
+      .eq('id', user.id)
+      .maybeSingle();
+    if (!optInError) {
+      whatsappOptIn = optInRow?.whatsapp_opt_in === true;
+    }
+
     const payload = buildChurchRegisteredPayload({
       churchId: org.id,
       churchName: org.name,
@@ -159,10 +174,9 @@ export default async function handler(req: any, res: any) {
       ownerName: profile.name || '',
       ownerEmail: profile.email || user.email || '',
       ownerWhatsapp: profile.whatsapp || null,
-      // O formulário coleta o WhatsApp (obrigatório), mas ainda não tem
-      // checkbox de consentimento para contato de onboarding. Não fabricar
-      // opt-in: vai false até existir consentimento explícito no cadastro.
-      whatsappOptIn: false,
+      // Consentimento explícito do checkbox opcional do cadastro.
+      // Sem marcação (ou sem a migration aplicada), vai false.
+      whatsappOptIn,
       plan,
       trialEndsAt: org.trial_ends_at || null,
       source,

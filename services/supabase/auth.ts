@@ -843,6 +843,8 @@ export const registerNewOrganization = async (data: {
   email: string;
   password: string;
   whatsapp: string;
+  /** Consentimento opcional p/ contato de onboarding no WhatsApp. */
+  whatsappOptIn?: boolean;
   churchName: string;
   slug: string;
   ministryName: string;
@@ -880,6 +882,27 @@ export const registerNewOrganization = async (data: {
       .select("ministry_id, organization_id")
       .eq("id", userId)
       .single();
+
+    // Consentimento de WhatsApp (checkbox opcional do cadastro): grava no
+    // perfil antes do disparo do webhook de onboarding, que lê do banco.
+    // Não bloqueante: se a migration 20261212_profiles_whatsapp_opt_in ainda
+    // não foi aplicada, o update falha, o cadastro segue e o payload vai
+    // com whatsapp_opt_in false.
+    if (data.whatsappOptIn) {
+      const { error: optInError } = await sb
+        .from("profiles")
+        .update({
+          whatsapp_opt_in: true,
+          whatsapp_opt_in_at: new Date().toISOString(),
+        })
+        .eq("id", userId);
+      if (optInError) {
+        console.warn(
+          "[registerNewOrganization] Falha ao gravar consentimento de WhatsApp:",
+          optInError,
+        );
+      }
+    }
 
     if (profile?.organization_id) {
       const trialEndsAt = calculateNewOrgTrialEndsAt();

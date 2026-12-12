@@ -55,6 +55,19 @@ describe('buildChurchRegisteredPayload', () => {
     expect(payload.data.trial_ends_at).toBe('2027-03-12T13:00:00.000Z');
   });
 
+  it('com consentimento marcado e WhatsApp válido, opt-in é true', () => {
+    const payload = buildChurchRegisteredPayload({
+      churchId: 'org-42',
+      churchName: 'Igreja Consentiu',
+      ownerName: 'Ana',
+      ownerEmail: 'ana@exemplo.com',
+      ownerWhatsapp: '(42) 99999-9999',
+      whatsappOptIn: true,
+    });
+    expect(payload.data.owner.whatsapp).toBe('+5542999999999');
+    expect(payload.data.owner.whatsapp_opt_in).toBe(true);
+  });
+
   it('sem WhatsApp válido, whatsapp é null e opt-in é false', () => {
     const payload = buildChurchRegisteredPayload({
       churchId: 'org-9',

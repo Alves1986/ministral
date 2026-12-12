@@ -16,12 +16,14 @@ export const RegisterOrganizationScreen: React.FC = () => {
         name: '',
         email: '',
         whatsapp: '',
+        whatsappOptIn: false,
         password: '',
         confirmPassword: ''
     });
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+        setFormData({ ...formData, [e.target.name]: value });
     };
 
     const generateSlug = (name: string) => {
@@ -72,6 +74,7 @@ export const RegisterOrganizationScreen: React.FC = () => {
                 email: formData.email,
                 password: formData.password,
                 whatsapp: formData.whatsapp,
+                whatsappOptIn: formData.whatsappOptIn,
                 churchName: formData.churchName,
                 slug: slug,
                 ministryName: formData.ministryName
@@ -228,6 +231,19 @@ export const RegisterOrganizationScreen: React.FC = () => {
                                             className="w-full bg-slate-950 border border-white/5 focus:border-secondary/50 focus:ring-2 focus:ring-secondary/20 text-white rounded-2xl py-4 pl-12 pr-4 outline-none transition-all placeholder:text-slate-700 text-sm font-bold"
                                         />
                                     </div>
+                                    <label className="flex items-start gap-3 cursor-pointer rounded-2xl border border-white/5 bg-slate-950 px-4 py-3">
+                                        <input
+                                            type="checkbox"
+                                            name="whatsappOptIn"
+                                            checked={formData.whatsappOptIn}
+                                            onChange={handleChange}
+                                            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#14B8A6]"
+                                        />
+                                        <span className="text-xs text-slate-400 leading-relaxed">
+                                            Aceito receber mensagens no WhatsApp sobre a implantação e o uso do Ministral.
+                                            <span className="text-slate-500"> (opcional)</span>
+                                        </span>
+                                    </label>
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

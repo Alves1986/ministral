@@ -49,13 +49,29 @@ evolução natural se o volume justificar.
 
 - WhatsApp do admin: **sim, obrigatório** no formulário. Vai normalizado
   para E.164 (`+55...`) no payload.
-- `whatsapp_opt_in`: vai **`false`** por enquanto. O formulário coleta o
-  número, mas não tem checkbox de consentimento para contato de onboarding;
-  não fabricamos consentimento. Para o primeiro contato poder ser por
-  WhatsApp com opt-in, adicionar o checkbox no cadastro e passar `true`.
+- `whatsapp_opt_in`: reflete o **checkbox opcional** do cadastro ("Aceito
+  receber mensagens no WhatsApp sobre a implantação e o uso do Ministral.",
+  desmarcado por padrão, não bloqueia o cadastro). Marcou → `true`; não
+  marcou → `false`. O consentimento fica gravado em
+  `profiles.whatsapp_opt_in` (+ `whatsapp_opt_in_at` com o momento) e a
+  rota lê do banco, nunca do navegador.
 - Cidade/estado da igreja: o cadastro não coleta; vão `null`.
 - `plan`: `enterprise_trial` quando a organização está no trial Enterprise;
   `trial_ends_at` é o valor real gravado na organização.
+
+## Migration do consentimento (Supabase)
+
+Aplicar `supabase/migrations/20261212_profiles_whatsapp_opt_in.sql` no
+Supabase (SQL Editor ou CLI) **antes ou junto do deploy**. Ela adiciona
+`profiles.whatsapp_opt_in` (boolean, default `false`) e
+`profiles.whatsapp_opt_in_at` (timestamptz). É idempotente
+(`ADD COLUMN IF NOT EXISTS`).
+
+Sem a migration, nada quebra: o cadastro segue normalmente, a gravação do
+consentimento falha de forma não bloqueante (só log) e o evento vai com
+`whatsapp_opt_in: false` até a migration ser aplicada. Cadastros feitos
+nessa janela não têm o consentimento registrado, mesmo se a pessoa marcou
+o checkbox.
 
 ## Variáveis de ambiente (Vercel, somente servidor)
 
@@ -91,6 +107,11 @@ Sem sessão de super admin, a rota responde 401/403.
   banco, modo teste)
 - `services/webhook/ministralOnboarding.ts` — payload, assinatura HMAC,
   normalização de WhatsApp e entrega com retries (lógica pura, testável)
-- `services/supabase/auth.ts` — disparo fire-and-forget ao fim de
-  `registerNewOrganization`
+- `services/supabase/auth.ts` — grava o consentimento no perfil e dispara
+  fire-and-forget ao fim de `registerNewOrganization`
+- `components/RegisterOrganizationScreen.tsx` e
+  `components/OnboardingScreen.tsx` — checkbox opcional de consentimento
+  junto do campo de WhatsApp
+- `supabase/migrations/20261212_profiles_whatsapp_opt_in.sql` — colunas do
+  consentimento em `profiles`
 - `tests/ministralOnboardingWebhook.test.ts` — testes da lógica pura
