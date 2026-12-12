@@ -930,6 +930,35 @@ export const registerNewOrganization = async (data: {
     "super-admin",
   );
 
+  // Webhook de onboarding (church.registered): o navegador só avisa a rota de
+  // servidor, que lê os dados do banco e assina com o segredo. Fire-and-forget
+  // com keepalive: nunca trava nem falha o cadastro se o receptor cair.
+  try {
+    const {
+      data: { session },
+    } = await sb.auth.getSession();
+    if (session?.access_token) {
+      void fetch("/api/hooks/church-registered", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          source:
+            typeof document !== "undefined" && document.referrer
+              ? document.referrer
+              : "ministral.app",
+        }),
+      }).catch(() => {
+        // Onboarding é best-effort; cadastro já concluído.
+      });
+    }
+  } catch {
+    // Nunca bloquear o cadastro por causa do webhook de onboarding.
+  }
+
   return { success: true, message: "Organização criada com sucesso!" };
 };
 
