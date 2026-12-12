@@ -7,6 +7,7 @@ export const OnboardingScreen: React.FC = () => {
   const [adminName, setAdminName] = useState("");
   const [email, setEmail] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [password, setPassword] = useState("");
   const [churchName, setChurchName] = useState("");
   const [slug, setSlug] = useState("");
@@ -52,6 +53,7 @@ export const OnboardingScreen: React.FC = () => {
         email: email.trim(),
         password: password.trim(),
         whatsapp: whatsapp.trim(),
+        whatsappOptIn,
         churchName: churchName.trim(),
         slug: slug.trim(),
         ministryName: 'Ministério Principal' // Default since it's not in the form
@@ -156,6 +158,21 @@ export const OnboardingScreen: React.FC = () => {
                             </div>
                         </div>
                       </div>
+
+                      {/* Consentimento WhatsApp (opcional) */}
+                      <label className="flex items-start gap-3 cursor-pointer rounded-2xl border border-white/5 bg-slate-950 px-4 py-3">
+                          <input
+                              type="checkbox"
+                              checked={whatsappOptIn}
+                              onChange={e => setWhatsappOptIn(e.target.checked)}
+                              disabled={loadingAction}
+                              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#14B8A6]"
+                          />
+                          <span className="text-xs text-slate-400 leading-relaxed">
+                              Aceito receber mensagens no WhatsApp sobre a implantação e o uso do Ministral.
+                              <span className="text-slate-500"> (opcional)</span>
+                          </span>
+                      </label>
 
                       {/* Email */}
                       <div className="space-y-2">

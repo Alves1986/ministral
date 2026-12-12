@@ -843,6 +843,8 @@ export const registerNewOrganization = async (data: {
   email: string;
   password: string;
   whatsapp: string;
+  /** Consentimento opcional p/ contato de onboarding no WhatsApp. */
+  whatsappOptIn?: boolean;
   churchName: string;
   slug: string;
   ministryName: string;
@@ -880,6 +882,27 @@ export const registerNewOrganization = async (data: {
       .select("ministry_id, organization_id")
       .eq("id", userId)
       .single();
+
+    // Consentimento de WhatsApp (checkbox opcional do cadastro): grava no
+    // perfil antes do disparo do webhook de onboarding, que lê do banco.
+    // Não bloqueante: se a migration 20261212_profiles_whatsapp_opt_in ainda
+    // não foi aplicada, o update falha, o cadastro segue e o payload vai
+    // com whatsapp_opt_in false.
+    if (data.whatsappOptIn) {
+      const { error: optInError } = await sb
+        .from("profiles")
+        .update({
+          whatsapp_opt_in: true,
+          whatsapp_opt_in_at: new Date().toISOString(),
+        })
+        .eq("id", userId);
+      if (optInError) {
+        console.warn(
+          "[registerNewOrganization] Falha ao gravar consentimento de WhatsApp:",
+          optInError,
+        );
+      }
+    }
 
     if (profile?.organization_id) {
       const trialEndsAt = calculateNewOrgTrialEndsAt();
@@ -929,6 +952,35 @@ export const registerNewOrganization = async (data: {
     `A organização ${data.churchName} acabou de se cadastrar no sistema.`,
     "super-admin",
   );
+
+  // Webhook de onboarding (church.registered): o navegador só avisa a rota de
+  // servidor, que lê os dados do banco e assina com o segredo. Fire-and-forget
+  // com keepalive: nunca trava nem falha o cadastro se o receptor cair.
+  try {
+    const {
+      data: { session },
+    } = await sb.auth.getSession();
+    if (session?.access_token) {
+      void fetch("/api/hooks/church-registered", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          source:
+            typeof document !== "undefined" && document.referrer
+              ? document.referrer
+              : "ministral.app",
+        }),
+      }).catch(() => {
+        // Onboarding é best-effort; cadastro já concluído.
+      });
+    }
+  } catch {
+    // Nunca bloquear o cadastro por causa do webhook de onboarding.
+  }
 
   return { success: true, message: "Organização criada com sucesso!" };
 };
