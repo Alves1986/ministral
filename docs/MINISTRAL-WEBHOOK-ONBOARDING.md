@@ -81,10 +81,16 @@ o checkbox.
 | `MINISTRAL_WEBHOOK_URL` | não | Sobrescreve a URL do receptor. |
 
 A rota também usa as variáveis Supabase já existentes no projeto
-`gestaoescala` da Vercel: URL de `SUPABASE_URL`/`VITE_SUPABASE_URL` e
-chave de `SUPABASE_SERVICE_ROLE_KEY`/`SERVICE_ROLE_KEY` de preferência,
-com fallback para `SUPABASE_ANON_KEY`/`VITE_SUPABASE_ANON_KEY`/
-`VITE_SUPABASE_KEY` (mesmo padrão das rotas `api/ai/*`).
+`gestaoescala` da Vercel: URL de `SUPABASE_URL`/`VITE_SUPABASE_URL`.
+A sessão é validada com a chave pública (`VITE_SUPABASE_KEY`, com fallback
+para `SUPABASE_ANON_KEY`/`VITE_SUPABASE_ANON_KEY` — mesmo padrão das rotas
+`api/ai/*`), que é a mesma chave que o navegador usa para logar. As
+leituras de perfil/organização usam a service key
+(`SUPABASE_SERVICE_ROLE_KEY`/`SERVICE_ROLE_KEY`) quando ela existe; se essa
+leitura falhar, a rota cai para o cliente público com o token do usuário.
+Todas as variáveis são limpas de espaços e aspas envolventes antes do uso.
+Se a validação da sessão falhar, o motivo real vai para o log do servidor
+(sem token nem chave) e o cliente recebe apenas o 401 genérico.
 
 ## Enviar um evento de teste
 
