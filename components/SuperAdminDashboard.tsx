@@ -674,6 +674,75 @@ export const SuperAdminDashboard: React.FC<{ activeTab?: string }> = ({
     timestamp: string;
   } | null>(null);
 
+  // Teste do webhook de onboarding (church.registered) na aba Telemetria
+  const [onboardingWebhookTestLoading, setOnboardingWebhookTestLoading] =
+    useState(false);
+  const [onboardingWebhookTestResult, setOnboardingWebhookTestResult] =
+    useState<{
+      success: boolean;
+      status?: number;
+      body: string;
+      timestamp: string;
+    } | null>(null);
+
+  const handleTestOnboardingWebhook = async () => {
+    setOnboardingWebhookTestLoading(true);
+    setOnboardingWebhookTestResult(null);
+    try {
+      const sb = getSupabase();
+      if (!sb) throw new Error("Supabase não inicializado");
+
+      const {
+        data: { session },
+      } = await sb.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error("Sessão não encontrada. Faça login novamente.");
+      }
+
+      const res = await fetch("/api/hooks/church-registered", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ test: true }),
+      });
+
+      const rawBody = await res.text();
+      let body = rawBody;
+      try {
+        body = JSON.stringify(JSON.parse(rawBody), null, 2);
+      } catch {
+        // Corpo não-JSON: exibir como veio.
+      }
+
+      setOnboardingWebhookTestResult({
+        success: res.ok,
+        status: res.status,
+        body,
+        timestamp: new Date().toLocaleTimeString("pt-BR"),
+      });
+      addToast(
+        res.ok
+          ? "Evento de teste do webhook de onboarding disparado!"
+          : `Webhook de onboarding respondeu ${res.status}.`,
+        res.ok ? "success" : "error",
+      );
+    } catch (err: any) {
+      setOnboardingWebhookTestResult({
+        success: false,
+        body: err?.message || "Erro desconhecido ao testar o webhook.",
+        timestamp: new Date().toLocaleTimeString("pt-BR"),
+      });
+      addToast(
+        `Falha ao testar webhook de onboarding: ${err?.message || err}`,
+        "error",
+      );
+    } finally {
+      setOnboardingWebhookTestLoading(false);
+    }
+  };
+
   const { data: asaasEventLogs = [], refetch: refetchAsaasLogs, isLoading: loadingAsaasLogs } = useQuery({
     queryKey: ['asaas_event_logs'],
     queryFn: async () => {
@@ -1665,6 +1734,60 @@ export const SuperAdminDashboard: React.FC<{ activeTab?: string }> = ({
 
       {activeTab === "sa-telemetry" && (
         <div className="space-y-6 animate-slide-up">
+          {/* Teste do webhook de onboarding */}
+          <div className="bg-white dark:bg-zinc-800 p-6 rounded-3xl border border-zinc-200 dark:border-zinc-700 shadow-sm">
+            <h3 className="text-base font-black text-zinc-800 dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <FlaskConical size={18} className="text-[#c9a84c]" /> Webhook de
+              Onboarding
+            </h3>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-2">
+              Dispara um evento de teste assinado (church.registered com
+              test: true) para o receptor no WA-AKG. Ele grava uma linha TEST
+              na fila e não contata ninguém.
+            </p>
+            <button
+              type="button"
+              onClick={handleTestOnboardingWebhook}
+              disabled={onboardingWebhookTestLoading}
+              className="mt-4 inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-[#0f1f3d] text-white text-sm font-black uppercase tracking-wider hover:bg-[#1a2d52] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            >
+              {onboardingWebhookTestLoading ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <Send size={16} />
+              )}
+              {onboardingWebhookTestLoading
+                ? "Testando..."
+                : "Testar webhook de onboarding"}
+            </button>
+            {onboardingWebhookTestResult && (
+              <div
+                className={`mt-4 p-4 rounded-2xl border text-sm ${
+                  onboardingWebhookTestResult.success
+                    ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                    : "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30 text-red-800 dark:text-red-300"
+                }`}
+              >
+                <p className="font-black flex items-center gap-2">
+                  {onboardingWebhookTestResult.success ? (
+                    <CheckCircle2 size={16} />
+                  ) : (
+                    <AlertCircle size={16} />
+                  )}
+                  {onboardingWebhookTestResult.status
+                    ? `HTTP ${onboardingWebhookTestResult.status}`
+                    : "Erro"}
+                  <span className="font-bold opacity-70">
+                    às {onboardingWebhookTestResult.timestamp}
+                  </span>
+                </p>
+                <pre className="mt-2 text-xs whitespace-pre-wrap break-all font-mono">
+                  {onboardingWebhookTestResult.body}
+                </pre>
+              </div>
+            )}
+          </div>
+
           {/* Telemetry Stats Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-gradient-to-br from-[#0f1f3d] to-[#1a2d52] p-6 rounded-3xl border border-[#c9a84c]/20 shadow-xl text-white relative overflow-hidden">
