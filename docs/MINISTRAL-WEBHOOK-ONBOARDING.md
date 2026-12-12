@@ -80,9 +80,11 @@ o checkbox.
 | `MINISTRAL_WEBHOOK_SECRET` | sim | Mesmo valor do receptor (`~/WA-AKG/.env` no servidor Oracle). Sem ela, a rota responde 503 e nada é disparado. |
 | `MINISTRAL_WEBHOOK_URL` | não | Sobrescreve a URL do receptor. |
 
-A rota também usa as variáveis Supabase já existentes
-(`SUPABASE_URL`/`VITE_SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` de
-preferência, como `api/email/send.ts`).
+A rota também usa as variáveis Supabase já existentes no projeto
+`gestaoescala` da Vercel: URL de `SUPABASE_URL`/`VITE_SUPABASE_URL` e
+chave de `SUPABASE_SERVICE_ROLE_KEY`/`SERVICE_ROLE_KEY` de preferência,
+com fallback para `SUPABASE_ANON_KEY`/`VITE_SUPABASE_ANON_KEY`/
+`VITE_SUPABASE_KEY` (mesmo padrão das rotas `api/ai/*`).
 
 ## Enviar um evento de teste
 
