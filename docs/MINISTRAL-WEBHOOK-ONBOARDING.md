@@ -88,9 +88,14 @@ com fallback para `SUPABASE_ANON_KEY`/`VITE_SUPABASE_ANON_KEY`/
 
 ## Enviar um evento de teste
 
-Sem criar igreja falsa: logado como super admin no Ministral, pegue o token
-da sessão (DevTools → Application → Local Storage → chave do Supabase →
-`access_token`) e rode:
+Sem criar igreja falsa: logado como super admin no Ministral, abra a aba
+**Telemetria** da área admin global e clique em **Testar webhook de
+onboarding**, no cartão "Webhook de Onboarding" no topo da aba. O botão usa
+a sessão atual, dispara o evento com `test: true` e mostra o status HTTP e
+o corpo da resposta na tela.
+
+Alternativa manual: pegue o token da sessão (DevTools → Application → Local
+Storage → chave do Supabase → `access_token`) e rode:
 
 ```bash
 curl -X POST https://ministral.app/api/hooks/church-registered \
@@ -116,4 +121,6 @@ Sem sessão de super admin, a rota responde 401/403.
   junto do campo de WhatsApp
 - `supabase/migrations/20261212_profiles_whatsapp_opt_in.sql` — colunas do
   consentimento em `profiles`
+- `components/SuperAdminDashboard.tsx` — botão "Testar webhook de
+  onboarding" na aba Telemetria do super admin
 - `tests/ministralOnboardingWebhook.test.ts` — testes da lógica pura
