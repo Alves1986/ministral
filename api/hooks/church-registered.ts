@@ -36,6 +36,21 @@ function sanitizeSource(raw: unknown): string {
   return value || 'ministral.app';
 }
 
+// Variáveis coladas no painel da Vercel às vezes vêm com espaços ou aspas
+// envolventes; o Supabase recusa a chave nesse formato ("Sessão inválida").
+// Mesmo tratamento de api/invite/accept.ts.
+function cleanEnv(raw: string | undefined): string {
+  return (raw || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function firstEnv(...values: Array<string | undefined>): string {
+  for (const value of values) {
+    const cleaned = cleanEnv(value);
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -44,28 +59,36 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  const secret = (process.env.MINISTRAL_WEBHOOK_SECRET || '').trim();
+  const secret = cleanEnv(process.env.MINISTRAL_WEBHOOK_SECRET);
   if (!secret) {
     console.warn('[api/hooks/church-registered] MINISTRAL_WEBHOOK_SECRET não configurada; webhook não disparado.');
     return res.status(503).json({ success: false, error: 'Webhook de onboarding não configurado.' });
   }
   const webhookUrl =
-    (process.env.MINISTRAL_WEBHOOK_URL || '').trim() || DEFAULT_MINISTRAL_WEBHOOK_URL;
+    cleanEnv(process.env.MINISTRAL_WEBHOOK_URL) || DEFAULT_MINISTRAL_WEBHOOK_URL;
 
-  const supabaseUrl =
-    process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    '';
-  const supabaseKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    '';
-  if (!supabaseUrl || !supabaseKey) {
+  const supabaseUrl = firstEnv(
+    process.env.SUPABASE_URL,
+    process.env.VITE_SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+  );
+  // A sessão é validada com a chave pública — a mesma que o navegador usa
+  // para logar (VITE_SUPABASE_KEY na Vercel) e que as rotas api/ai/* já
+  // preferem. A service key só entra nas leituras do banco; se ela estiver
+  // com formato ou origem errada, a validação do token não cai junto.
+  const publicKey = firstEnv(
+    process.env.VITE_SUPABASE_KEY,
+    process.env.SUPABASE_ANON_KEY,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  );
+  const serviceKey = firstEnv(
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+    process.env.SERVICE_ROLE_KEY,
+    process.env.SUPABASE_SECRET_KEY,
+  );
+  const authKey = publicKey || serviceKey;
+  if (!supabaseUrl || !authKey) {
     return res.status(500).json({ error: 'Configuração Supabase incompleta no servidor.' });
   }
 
@@ -76,20 +99,68 @@ export default async function handler(req: any, res: any) {
 
   try {
     const token = authHeader.slice('Bearer '.length).trim();
-    const sb = createClient(supabaseUrl, supabaseKey);
+    const authClient = createClient(supabaseUrl, authKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     const {
       data: { user },
       error: authError,
-    } = await sb.auth.getUser(token);
+    } = await authClient.auth.getUser(token);
     if (authError || !user) {
+      // Motivo real só no log do servidor; para o cliente, 401 genérico.
+      // Nunca logar token nem chave.
+      console.warn('[api/hooks/church-registered] getUser recusou a sessão:', {
+        message: authError?.message || 'usuário ausente na resposta',
+        status: (authError as any)?.status,
+        name: authError?.name,
+      });
       return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
     }
 
-    const { data: profile } = await sb
-      .from('profiles')
-      .select('id, name, email, whatsapp, organization_id, is_admin, is_super_admin')
-      .eq('id', user.id)
-      .maybeSingle();
+    // Leituras do banco: cliente admin (service key) quando existir, para
+    // enxergar perfil/organização sem depender de RLS. Se a leitura admin
+    // falhar ou não achar o perfil, cai para o cliente público carregando
+    // o token do usuário, para a RLS enxergar o próprio perfil — assim o
+    // fluxo real de cadastro continua funcionando mesmo com a service key
+    // mal configurada.
+    const userClient = createClient(supabaseUrl, publicKey || authKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const adminClient = serviceKey
+      ? createClient(supabaseUrl, serviceKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      : null;
+
+    const readProfile = (client: any) =>
+      client
+        .from('profiles')
+        .select('id, name, email, whatsapp, organization_id, is_admin, is_super_admin')
+        .eq('id', user.id)
+        .maybeSingle();
+
+    let sb: any = adminClient || userClient;
+    let { data: profile, error: profileError } = await readProfile(sb);
+    if ((!profile || profileError) && adminClient) {
+      if (profileError) {
+        console.warn('[api/hooks/church-registered] Leitura admin do perfil falhou, usando cliente do usuário:', {
+          message: profileError.message,
+          code: (profileError as any).code,
+        });
+      }
+      const fallback = await readProfile(userClient);
+      if (fallback.data) {
+        profile = fallback.data;
+        profileError = null;
+        sb = userClient;
+      } else if (fallback.error) {
+        console.warn('[api/hooks/church-registered] Leitura do perfil com token do usuário também falhou:', {
+          message: fallback.error.message,
+          code: (fallback.error as any).code,
+        });
+      }
+    }
     if (!profile) {
       return res.status(403).json({ error: 'Perfil não encontrado.' });
     }
