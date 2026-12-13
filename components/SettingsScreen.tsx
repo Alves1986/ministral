@@ -45,7 +45,7 @@ export type { NotificationSettings };
 export { DEFAULT_NOTIFICATION_SETTINGS };
 import { sendNotificationSQL, getSupabase } from "../services/supabaseService";
 import { getSystemLogo } from "../utils/branding";
-import { getAvailabilityWindowState, isAvailabilityWindowOpen, parseAvailabilityWindowDate } from "../utils/availabilityWindow";
+import { formatAvailabilityWallDate, formatAvailabilityWallTime, fromAvailabilityWindowInput, getAvailabilityWindowState, parseAvailabilityWindowDate, toAvailabilityWindowInput } from "../utils/availabilityWindow";
 import { getPlanLimits } from "../utils/planPolicy";
 
 interface NewMinistryData {
@@ -178,26 +178,10 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const { addToast } = useToast();
 
-  const toLocalInput = (isoString?: string) => {
-    if (!isoString || isoString.includes("1970")) return "";
+  const toLocalInput = (isoString?: string) => toAvailabilityWindowInput(isoString);
 
-    // O valor representa o horário de parede escolhido pelo administrador.
-    // Extrair os primeiros 16 caracteres evita que Date/toISOString altere a hora.
-    const directMatch = isoString.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
-    if (directMatch) return directMatch[1];
-
-    if (/^\d{4}-\d{2}-\d{2}$/.test(isoString)) return `${isoString}T00:00`;
-    return "";
-  };
-
-  const fromLocalInput = (localString: string) => {
-    if (!localString) return "";
-    // Persiste o horário de parede como UTC nominal, sem conversão automática.
-    // Assim, 18:30 digitado continua 18:30 ao ser lido novamente.
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localString)
-      ? `${localString}:00.000Z`
-      : localString;
-  };
+  const fromLocalInput = (localString: string) =>
+    fromAvailabilityWindowInput(localString);
 
   const formatLocalDateTime = (date: Date) => {
     const pad = (value: number) => String(value).padStart(2, "0");
@@ -291,23 +275,14 @@ export const SettingsScreen: React.FC<Props> = ({
   };
 
   const isWindowActive = () => {
-    const dbStart = availabilityWindow?.start;
-    const isDbBlocked =
-      dbStart &&
-      (dbStart.includes("1970") || new Date(dbStart).getUTCFullYear() === 1970);
-
-    if (isDbBlocked) return false;
-    if (!dbStart && !availabilityWindow?.end && !availStart && !availEnd)
-      return true;
-
-    const startIso = availStart ? fromLocalInput(availStart) : dbStart;
+    const startIso = availStart
+      ? fromLocalInput(availStart)
+      : availabilityWindow?.start;
     const endIso = availEnd
       ? fromLocalInput(availEnd)
       : availabilityWindow?.end;
 
-    if (!startIso || !endIso) return true;
-
-    return isAvailabilityWindowOpen(startIso, endIso, windowNow);
+    return getAvailabilityWindowState(startIso, endIso, windowNow) === "open";
   };
 
   const status = isWindowActive();
@@ -330,7 +305,7 @@ export const SettingsScreen: React.FC<Props> = ({
       if (windowState === 'open') {
         await sendNotificationSQL(ministryId, orgId, {
           title: "🗓️ Apontamento de Ausências Liberado!",
-          message: e ? `O prazo para registrar ausências na escala está aberto até ${e.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${e.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.` : "O prazo para registrar ausências na escala está aberto.",
+          message: e ? `O prazo para registrar ausências na escala está aberto até ${formatAvailabilityWallDate(endISO)} às ${formatAvailabilityWallTime(endISO)}.` : "O prazo para registrar ausências na escala está aberto.",
           type: "info",
           actionLink: "availability",
         });
@@ -338,7 +313,7 @@ export const SettingsScreen: React.FC<Props> = ({
         const s = parseAvailabilityWindowDate(startISO);
         await sendNotificationSQL(ministryId, orgId, {
           title: "🗓️ Janela de Ausências Agendada",
-          message: s ? `O apontamento de ausências será liberado em ${s.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${s.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.` : "O apontamento de ausências foi agendado.",
+          message: s ? `O apontamento de ausências será liberado em ${formatAvailabilityWallDate(startISO)} às ${formatAvailabilityWallTime(startISO)}.` : "O apontamento de ausências foi agendado.",
           type: "info",
           actionLink: "availability",
         });
@@ -412,9 +387,8 @@ export const SettingsScreen: React.FC<Props> = ({
       addToast("Nenhuma data limite definida para a janela de ausências.", "warning");
       return;
     }
-    const e = new Date(endIso);
-    const dateFormatted = e.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-    const timeFormatted = e.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const dateFormatted = formatAvailabilityWallDate(endIso);
+    const timeFormatted = formatAvailabilityWallTime(endIso);
 
     await sendNotificationSQL(ministryId, orgId, {
       title: "⏳ Alerta de Prazo: Apontamento de Ausência",
