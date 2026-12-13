@@ -21,7 +21,6 @@ import {
   Image as ImageIcon,
   Upload,
   Sparkles,
-  Plus,
   Building2,
   AlertCircle,
   Clock,
@@ -30,6 +29,9 @@ import {
   CalendarX,
   CalendarRange,
   Send,
+  Link2,
+  Copy,
+  Ban,
 } from "lucide-react";
 
 import { useToast } from "./Toast";
@@ -43,15 +45,10 @@ import {
 } from "../types";
 export type { NotificationSettings };
 export { DEFAULT_NOTIFICATION_SETTINGS };
-import { sendNotificationSQL, getSupabase } from "../services/supabaseService";
+import { sendNotificationSQL, createMinistryCreationInvite, listMinistryCreationInvites, revokeMinistryCreationInvite, ministryCreationUrl, type MinistryCreationInviteListItem } from "../services/supabaseService";
 import { getSystemLogo } from "../utils/branding";
 import { formatAvailabilityWallDate, formatAvailabilityWallTime, fromAvailabilityWindowInput, getAvailabilityWindowState, parseAvailabilityWindowDate, toAvailabilityWindowInput } from "../utils/availabilityWindow";
 import { getPlanLimits } from "../utils/planPolicy";
-
-interface NewMinistryData {
-  code: string;
-  label: string;
-}
 
 interface Props {
   initialTitle: string;
@@ -169,12 +166,8 @@ export const SettingsScreen: React.FC<Props> = ({
   });
   const [isSavingNotif, setIsSavingNotif] = useState(false);
 
-  const [isNewMinistryModalOpen, setIsNewMinistryModalOpen] = useState(false);
-  const [newMinistryData, setNewMinistryData] = useState<NewMinistryData>({
-    code: "",
-    label: "",
-  });
-  const [isCreatingMinistry, setIsCreatingMinistry] = useState(false);
+  const [creationInvites, setCreationInvites] = useState<MinistryCreationInviteListItem[]>([]);
+  const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
 
   const { addToast } = useToast();
 
@@ -400,40 +393,60 @@ export const SettingsScreen: React.FC<Props> = ({
     addToast("Alerta de prazo enviado com sucesso para todos os membros!", "success");
   };
 
-  const handleCreateMinistry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMinistryData.label || !newMinistryData.code) {
-      addToast("Preencha o nome e a sigla do ministério.", "warning");
+  const loadCreationInvites = async () => {
+    if (!orgId) return;
+    setCreationInvites(await listMinistryCreationInvites(orgId));
+  };
+
+  useEffect(() => {
+    if (activeTab === "ministries" && isOrgAdmin) {
+      loadCreationInvites();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, isOrgAdmin, orgId]);
+
+  const handleGenerateCreationLink = async () => {
+    const planType = organization?.plan_type || "trial";
+    const limit = getPlanLimits(planType).ministries;
+    if ((ministries?.length || 0) >= limit) {
+      addToast(`Seu plano (${planType.toUpperCase()}) permite até ${limit} ministérios. Faça upgrade para criar mais.`, "error");
       return;
     }
-    
-    setIsCreatingMinistry(true);
+    setIsGeneratingInvite(true);
     try {
-      const sb = getSupabase();
-      if (!sb) throw new Error("Supabase não inicializado");
-      
-      const { data, error } = await sb.rpc('create_org_ministry', {
-        p_org_id: orgId,
-        p_code: newMinistryData.code,
-        p_label: newMinistryData.label
-      });
-
-      if (error) throw error;
-      
-      if (data?.success) {
-        addToast(data.message, "success");
-        setIsNewMinistryModalOpen(false);
-        setNewMinistryData({ code: "", label: "" });
-        if (onRefreshMinistries) {
-          await onRefreshMinistries();
-        }
-      } else {
-        addToast(data?.message || "Erro ao criar ministério", "error");
+      const res = await createMinistryCreationInvite(orgId);
+      if (!res.success || !res.url) {
+        addToast(res.message || "Erro ao gerar link.", "error");
+        return;
       }
-    } catch (err: any) {
-      addToast(err.message || "Erro de conexão", "error");
+      try {
+        await navigator.clipboard.writeText(res.url);
+        addToast("Link de novo ministério gerado e copiado. Envie para o líder — vale 7 dias e só pode ser usado uma vez.", "success");
+      } catch {
+        addToast(`Link gerado: ${res.url}`, "success");
+      }
+      await loadCreationInvites();
     } finally {
-      setIsCreatingMinistry(false);
+      setIsGeneratingInvite(false);
+    }
+  };
+
+  const handleCopyCreationLink = async (token: string) => {
+    try {
+      await navigator.clipboard.writeText(ministryCreationUrl(token));
+      addToast("Link copiado.", "success");
+    } catch {
+      addToast(ministryCreationUrl(token), "success");
+    }
+  };
+
+  const handleRevokeCreationLink = async (inviteId: string) => {
+    const res = await revokeMinistryCreationInvite(inviteId);
+    if (res.success) {
+      addToast("Link revogado.", "success");
+      await loadCreationInvites();
+    } else {
+      addToast(res.message || "Erro ao revogar link.", "error");
     }
   };
 
@@ -1090,23 +1103,16 @@ export const SettingsScreen: React.FC<Props> = ({
                   Gerenciar Ministérios
                 </h3>
                 <p className="text-zinc-500 dark:text-zinc-400 text-sm">
-                  Crie e gerencie os ministérios da sua organização.
+                  Gere um link e envie para o líder: ele cria o ministério dentro da sua igreja e já entra como administrador dele. O link vale 7 dias e só pode ser usado uma vez.
                 </p>
               </div>
               <button
-                onClick={() => {
-                  const planType = organization?.plan_type || "trial";
-                  const limit = getPlanLimits(planType).ministries;
-                  if ((ministries?.length || 0) >= limit) {
-                    addToast(`Seu plano (${planType.toUpperCase()}) permite até ${limit} ministérios. Faça upgrade para criar mais.`, "error");
-                    return;
-                  }
-                  setIsNewMinistryModalOpen(true);
-                }}
-                className="flex items-center gap-2 px-4 py-2 bg-secondary text-white rounded-xl font-bold hover:bg-secondaryHover transition-colors shadow-lg shadow-secondary/20"
+                onClick={handleGenerateCreationLink}
+                disabled={isGeneratingInvite}
+                className="flex items-center gap-2 px-4 py-2 bg-secondary text-white rounded-xl font-bold hover:bg-secondaryHover transition-colors shadow-lg shadow-secondary/20 disabled:opacity-60"
               >
-                <Plus size={18} />
-                Criar Ministério
+                {isGeneratingInvite ? <Loader2 size={18} className="animate-spin" /> : <Link2 size={18} />}
+                Gerar link de novo ministério
               </button>
             </div>
 
@@ -1142,6 +1148,52 @@ export const SettingsScreen: React.FC<Props> = ({
                 </div>
               )}
             </div>
+
+            {creationInvites.length > 0 && (
+              <div className="mt-6">
+                <h4 className="text-sm font-black text-zinc-900 dark:text-white mb-3">
+                  Links de novo ministério
+                </h4>
+                <div className="space-y-2">
+                  {creationInvites.map((invite) => (
+                    <div
+                      key={invite.id}
+                      className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white dark:bg-zinc-800/50 p-3 rounded-xl border border-zinc-200 dark:border-zinc-700/50"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                          {invite.status === "pending" && "Aguardando o líder criar"}
+                          {invite.status === "used" && `Criado: ${invite.created_ministry_label || "ministério"}`}
+                          {invite.status === "expired" && "Link expirado"}
+                          {invite.status === "revoked" && "Link revogado"}
+                        </p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {invite.status === "pending"
+                            ? `Expira em ${new Date(invite.expires_at).toLocaleDateString("pt-BR")}`
+                            : `Gerado em ${new Date(invite.created_at).toLocaleDateString("pt-BR")}`}
+                        </p>
+                      </div>
+                      {invite.status === "pending" && (
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleCopyCreationLink(invite.token)}
+                            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                          >
+                            <Copy size={14} /> Copiar link
+                          </button>
+                          <button
+                            onClick={() => handleRevokeCreationLink(invite.id)}
+                            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors"
+                          >
+                            <Ban size={14} /> Revogar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
       )}
 
@@ -1336,87 +1388,6 @@ export const SettingsScreen: React.FC<Props> = ({
         </>
       )}
 
-
-      {/* Modal de Novo Ministério */}
-      {isNewMinistryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-zinc-900 w-full max-w-md rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-5 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/50">
-              <div>
-                <h3 className="text-xl font-black text-zinc-900 dark:text-white flex items-center gap-2">
-                  <Building2 size={20} className="text-secondary" /> Novo Ministério
-                </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Adicione um novo ministério à sua organização</p>
-              </div>
-              <button
-                onClick={() => setIsNewMinistryModalOpen(false)}
-                className="p-2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            
-            <form onSubmit={handleCreateMinistry} className="p-6 space-y-5 overflow-y-auto">
-              <div className="space-y-1.5">
-                <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300">
-                  Nome do Ministério <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Louvor Adultos"
-                  value={newMinistryData.label}
-                  onChange={(e) => setNewMinistryData({ ...newMinistryData, label: e.target.value })}
-                  className="w-full bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 px-4 py-3 rounded-xl focus:ring-2 focus:ring-secondary/20 focus:border-secondary transition-all"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-bold text-zinc-700 dark:text-zinc-300 flex items-center justify-between">
-                  <span>Sigla / Código <span className="text-red-500">*</span></span>
-                  <span className="text-[10px] text-zinc-400 font-normal">Máx 10 letras</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: L-ADU"
-                  maxLength={10}
-                  value={newMinistryData.code}
-                  onChange={(e) => setNewMinistryData({ ...newMinistryData, code: e.target.value.toUpperCase().replace(/\s/g, '') })}
-                  className="w-full bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 px-4 py-3 rounded-xl focus:ring-2 focus:ring-secondary/20 focus:border-secondary transition-all font-mono uppercase"
-                />
-              </div>
-              
-              <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100 dark:border-blue-800/50 flex gap-3">
-                <div className="mt-0.5"><Lock size={16} className="text-blue-500" /></div>
-                <div className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
-                  Você será automaticamente adicionado como <b>Administrador</b> deste novo ministério. Lembre-se que limites de plano se aplicam ao criar novos ministérios.
-                </div>
-              </div>
-
-              <div className="pt-2 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsNewMinistryModalOpen(false)}
-                  className="flex-1 px-4 py-3 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-xl font-bold hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isCreatingMinistry}
-                  className="flex-1 px-4 py-3 bg-secondary text-white rounded-xl font-bold hover:bg-secondaryHover transition-colors flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
-                >
-                  {isCreatingMinistry ? (
-                    <><Loader2 size={18} className="animate-spin" /> Criando...</>
-                  ) : (
-                    <><Check size={18} /> Salvar</>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       <div className="flex justify-center gap-4 pt-4">
         <button
