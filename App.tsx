@@ -76,6 +76,7 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { OnboardingScreen } from "./components/OnboardingScreen";
 import { LoginScreen } from "./components/LoginScreen";
 import { InviteScreen } from "./components/InviteScreen";
+import { MinistryCreationInviteScreen } from "./components/MinistryCreationInviteScreen";
 import {
   BillingLockScreen,
   OrganizationInactiveScreen,
@@ -343,6 +344,13 @@ const InnerApp = () => {
     const urlToken = params.get("invite") || null;
     // Fallback: se o Supabase OAuth stripou o ?invite= do redirect, tentar o localStorage
     const pendingToken = localStorage.getItem("pending_invite_token");
+    return urlToken || pendingToken || null;
+  });
+
+  const [newMinistryToken, setNewMinistryToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get("new-ministry") || null;
+    const pendingToken = localStorage.getItem("pending_new_ministry_token");
     return urlToken || pendingToken || null;
   });
 
@@ -1916,6 +1924,21 @@ const InnerApp = () => {
 
   if (showSetup && status !== "ready") {
     return <OnboardingScreen />;
+  }
+
+  if (newMinistryToken) {
+    return (
+      <MinistryCreationInviteScreen
+        token={newMinistryToken}
+        onClear={() => {
+          setNewMinistryToken(null);
+          localStorage.removeItem("pending_new_ministry_token");
+          const url = new URL(window.location.href);
+          url.searchParams.delete("new-ministry");
+          window.history.replaceState({}, "", url.toString());
+        }}
+      />
+    );
   }
 
   if (inviteToken) {
