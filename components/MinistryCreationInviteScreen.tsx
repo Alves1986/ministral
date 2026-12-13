@@ -19,6 +19,7 @@ import {
 } from "../services/supabaseService";
 import { useSession } from "../context/SessionContext";
 import { isValidEmail } from "../utils/validation";
+import { MinistryIcon } from "./MinistryIcon";
 
 interface Props {
   token: string;
@@ -241,14 +242,20 @@ export const MinistryCreationInviteScreen: React.FC<Props> = ({ token, onClear }
             <label className="text-sm font-bold text-zinc-300 block mb-1.5">
               Nome do novo ministério *
             </label>
-            <input
-              type="text"
-              required
-              placeholder="Ex: Mídia"
-              value={ministryName}
-              onChange={(e) => setMinistryName(e.target.value)}
-              className={inputClass}
-            />
+            <div className="flex items-center gap-3">
+              <MinistryIcon ministry={{ label: ministryName }} size={24} />
+              <input
+                type="text"
+                required
+                placeholder="Ex: Mídia"
+                value={ministryName}
+                onChange={(e) => setMinistryName(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <p className="text-zinc-500 text-xs mt-1.5">
+              O ícone nasce do nome do ministério. Depois, o administrador pode trocar nas configurações.
+            </p>
           </div>
 
           {!isLoggedIn && (

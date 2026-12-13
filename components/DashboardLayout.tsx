@@ -1,6 +1,6 @@
 
 import React, { ReactNode, useState, useRef, useEffect } from 'react';
-import { Menu, Sun, Moon, LogOut, Layout, Download, RefreshCw, X, ChevronRight, User as UserIcon, ChevronDown, Check, PlusCircle, Settings, ShieldCheck, Sparkles, Building2, Home, Calendar, Megaphone, CalendarCheck, Shield, Crown, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
+import { Menu, Sun, Moon, LogOut, Layout, Download, RefreshCw, X, ChevronRight, User as UserIcon, ChevronDown, Check, PlusCircle, Settings, ShieldCheck, Sparkles, Home, Calendar, Megaphone, CalendarCheck, Shield, Crown, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { User, AppNotification } from '../types'; 
 import { NotificationCenter } from './NotificationCenter';
 import { TrialBanner } from './TrialBanner';
@@ -10,6 +10,7 @@ import { useAppStore } from '../store/appStore';
 import { useSession } from '../context/SessionContext';
 import { getSystemLogo, getPublicUrl } from '../utils/branding';
 import { isNotificationForMinistry, sanitizeMessagePreview } from '../utils/joinRequestUtils';
+import { MinistryIcon } from './MinistryIcon';
 
 export interface NavItem {
   id: string;
@@ -313,10 +314,15 @@ export const DashboardLayout: React.FC<Props> = ({
                                              setMinistryMenuOpen(false);
                                              setSidebarOpen(false);
                                          }}
-                                         className={`w-full text-left px-5 py-3.5 text-sm font-bold flex items-center justify-between transition-colors ${isCurrent ? 'bg-secondary/10 dark:bg-secondary/5 text-secondary dark:text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+                                         aria-current={isCurrent ? 'true' : undefined}
+                                         className={`w-full min-h-[52px] text-left px-4 py-2.5 text-sm font-bold flex items-center gap-3 transition-colors ${isCurrent ? 'bg-ministral-gold/15 dark:bg-ministral-gold/10 text-ministral-900 dark:text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
                                      >
-                                         <span className="truncate pr-2">{displayLabel}</span>
-                                         {isCurrent && <Check size={16} strokeWidth={3} className="text-secondary dark:text-white" />}
+                                         <MinistryIcon ministry={{ label: displayLabel, code: config?.code, icon: config?.icon }} size={18} />
+                                         <span className="flex-1 min-w-0">
+                                             <span className="block truncate">{displayLabel}</span>
+                                             {config?.code && <span className="block text-[11px] font-mono font-semibold text-slate-400">{config.code}</span>}
+                                         </span>
+                                         {isCurrent && <Check size={16} strokeWidth={3} className="text-ministral-gold shrink-0" />}
                                      </button>
                                  )
                              })}

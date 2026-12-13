@@ -87,6 +87,8 @@ export interface MinistryDef {
   id: string;
   code: string;
   label: string;
+  /** Chave do ícone manual (utils/ministryIcon). Null/ausente = automático pelo nome. */
+  icon?: string | null;
   enabledTabs?: string[];
   enabled_tabs?: string[];
   organizationId?: string;

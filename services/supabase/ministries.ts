@@ -47,11 +47,32 @@ export const fetchOrganizationMinistries = async (
     id: m.id,
     code: m.code || m.id,
     label: m.label || "Sem nome",
+    icon: m.icon ?? null,
     organizationId: orgId,
     enabledTabs: m.enabled_tabs,
     reminderHour: m.reminder_hour ?? 8,
     notificationSettings: m.notification_settings || undefined,
   }));
+};
+
+/**
+ * Salva o ícone manual do ministério (null volta ao automático pelo nome).
+ * Exige a migration 20261212_ministry_icon aplicada; sem a coluna, o
+ * PostgREST devolve erro e a UI avisa sem quebrar o resto.
+ */
+export const saveMinistryIcon = async (
+  ministryId: string,
+  orgId: string,
+  icon: string | null,
+) => {
+  const sb = getSupabase();
+  if (!sb) throw new Error("Supabase não configurado");
+  const { error } = await sb
+    .from("organization_ministries")
+    .update({ icon })
+    .eq("id", ministryId)
+    .eq("organization_id", orgId);
+  if (error) throw error;
 };
 
 export const saveEnabledTabs = async (
