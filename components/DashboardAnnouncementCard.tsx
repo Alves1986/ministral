@@ -84,12 +84,12 @@ export const DashboardAnnouncementCard: React.FC<Props> = ({
               Último aviso
             </span>
             {dateLabel && (
-              <span className="text-[13px] font-medium text-zinc-600 dark:text-zinc-300">
+              <span className="whitespace-nowrap text-[13px] font-medium text-zinc-600 dark:text-zinc-300">
                 {dateLabel}
               </span>
             )}
             {unreadCount > 0 && (
-              <span className="rounded-full bg-ministral-gold px-2 py-0.5 text-[13px] font-bold text-ministral-900">
+              <span className="whitespace-nowrap rounded-full bg-ministral-gold px-2 py-0.5 text-[13px] font-bold text-ministral-900">
                 {unreadCount} não {unreadCount === 1 ? "lido" : "lidos"}
               </span>
             )}
