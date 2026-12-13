@@ -395,7 +395,6 @@ export const toggleAdminSQL = async (email: string, isAdmin: boolean, ministryId
     const sb = getSupabase();
     if (!sb) return;
 
-    // Obter dados do usuário logado para verificar permissão
     const { data: { user } } = await sb.auth.getUser();
     if (!user) return;
 
@@ -404,21 +403,23 @@ export const toggleAdminSQL = async (email: string, isAdmin: boolean, ministryId
         .eq('id', user.id)
         .maybeSingle();
 
-    // Segurança: Apenas admins da mesma org ou super admins podem alterar status de admin
-    if (!currentUserProfile?.is_super_admin && (!currentUserProfile?.is_admin || currentUserProfile?.organization_id !== orgId)) {
+    // Quem pode promover/rebaixar líder DESTE ministério:
+    // admin da igreja, super admin ou o próprio líder (role='admin') do ministério.
+    let canManage = !!currentUserProfile?.is_super_admin
+        || (!!currentUserProfile?.is_admin && currentUserProfile?.organization_id === orgId);
+    if (!canManage) {
+        const { data: callerMembership } = await sb.from('ministry_members')
+            .select('role')
+            .eq('profile_id', user.id)
+            .eq('ministry_id', ministryId)
+            .maybeSingle();
+        canManage = callerMembership?.role === 'admin';
+    }
+    if (!canManage) {
         console.error('[toggleAdminSQL] Acesso negado: Usuário não tem permissão.');
         return;
     }
 
-    const authorName = currentUserProfile?.name || user?.email || 'Sistema';
-
-    // Atualizar profiles.is_admin
-    await sb.from('profiles')
-        .update({ is_admin: isAdmin })
-        .eq('email', email)
-        .eq('organization_id', orgId);
-
-    // Buscar o profile_id pelo email para atualizar ministry_members.role
     const { data: targetProfile } = await sb.from('profiles')
         .select('id')
         .eq('email', email)
@@ -426,6 +427,9 @@ export const toggleAdminSQL = async (email: string, isAdmin: boolean, ministryId
         .maybeSingle();
 
     if (targetProfile?.id) {
+        // Apenas o papel neste ministério. profiles.is_admin (admin da igreja
+        // inteira) NÃO é alterado aqui — promover líder não promove a igreja toda,
+        // e rebaixar líder não rebaixa quem é admin da igreja de verdade.
         await sb.from('ministry_members')
             .update({ role: isAdmin ? 'admin' : 'member' })
             .eq('profile_id', targetProfile.id)
