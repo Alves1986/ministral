@@ -1,6 +1,7 @@
 export * from './client';
 export * from './auth';
 export * from './ministries';
+export * from './ministryCreation';
 export * from './scales';
 export * from './availability';
 export * from './events';
