@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
-import { X, Check, Loader2, Plus, Building2, Mail } from 'lucide-react';
+import { X, Check, Loader2, Plus, Mail } from 'lucide-react';
+import { MinistryIcon } from './MinistryIcon';
 import { DEFAULT_ROLES } from '../types';
 import { fetchMinistrySettings } from '../services/supabaseService';
 import { useAppStore } from '../store/appStore';
@@ -153,9 +154,12 @@ export const JoinMinistryModal: React.FC<Props> = ({ isOpen, onClose, onJoin, al
                                 : 'bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-ministral-300 dark:hover:border-zinc-600'
                             }`}
                         >
-                            <span className="flex items-center gap-2">
-                                <Building2 size={18} className={selectedMinistry === m.id ? 'text-ministral-500' : 'text-zinc-400'}/>
-                                {m.label}
+                            <span className="flex items-center gap-3 min-w-0">
+                                <MinistryIcon ministry={m} size={20} />
+                                <span className="min-w-0">
+                                    <span className="block font-bold truncate">{m.label}</span>
+                                    <span className="block text-xs font-mono text-zinc-400">{m.code}</span>
+                                </span>
                             </span>
                             {selectedMinistry === m.id && <Check size={18} className="text-ministral-500"/>}
                         </button>

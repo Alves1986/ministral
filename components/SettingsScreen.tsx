@@ -49,6 +49,9 @@ import { sendNotificationSQL, createMinistryCreationInvite, listMinistryCreation
 import { getSystemLogo } from "../utils/branding";
 import { formatAvailabilityWallDate, formatAvailabilityWallTime, fromAvailabilityWindowInput, getAvailabilityWindowState, parseAvailabilityWindowDate, toAvailabilityWindowInput } from "../utils/availabilityWindow";
 import { getPlanLimits } from "../utils/planPolicy";
+import { MinistryIcon, MinistryIconGlyph } from "./MinistryIcon";
+import { MINISTRY_ICON_OPTIONS, type MinistryIconKey } from "../utils/ministryIcon";
+import { saveMinistryIcon } from "../services/supabaseService";
 
 interface Props {
   initialTitle: string;
@@ -167,6 +170,27 @@ export const SettingsScreen: React.FC<Props> = ({
   const [isSavingNotif, setIsSavingNotif] = useState(false);
 
   const [creationInvites, setCreationInvites] = useState<MinistryCreationInviteListItem[]>([]);
+  const [iconPickerFor, setIconPickerFor] = useState<string | null>(null);
+  const [savingIconFor, setSavingIconFor] = useState<string | null>(null);
+
+  const handleSaveMinistryIcon = async (ministry: MinistryDef, icon: MinistryIconKey | null) => {
+    setSavingIconFor(ministry.id);
+    try {
+      await saveMinistryIcon(ministry.id, orgId, icon);
+      addToast(
+        icon
+          ? `Ícone de ${ministry.label} atualizado!`
+          : `Ícone de ${ministry.label} voltou ao automático pelo nome.`,
+        "success",
+      );
+      setIconPickerFor(null);
+      await onRefreshMinistries?.();
+    } catch {
+      addToast("Não foi possível salvar o ícone agora. Tente de novo.", "error");
+    } finally {
+      setSavingIconFor(null);
+    }
+  };
   const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
 
   const { addToast } = useToast();
@@ -1116,30 +1140,101 @@ export const SettingsScreen: React.FC<Props> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
-              {ministries?.map((min) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
+              {ministries?.map((min) => {
+                const isCurrent = min.id === ministryId;
+                const pickerOpen = iconPickerFor === min.id;
+                return (
                 <div
                   key={min.id}
-                  className="bg-white dark:bg-zinc-800/50 p-4 rounded-xl border border-zinc-200 dark:border-zinc-700/50 hover:border-secondary/30 transition-all flex flex-col"
+                  className={`p-4 rounded-2xl border transition-all flex flex-col gap-3 ${
+                    isCurrent
+                      ? "bg-ministral-900 dark:bg-ministral-900 border-ministral-gold/60 shadow-lg shadow-ministral-900/20"
+                      : "bg-white dark:bg-zinc-800/50 border-zinc-200 dark:border-zinc-700/50 hover:border-ministral-gold/50"
+                  }`}
                 >
-                  <div className="flex justify-between items-start mb-2.5">
-                    <div className="p-2 bg-secondary/10 text-secondary rounded-lg">
-                      <Building2 size={20} />
+                  <div className="flex items-start gap-3">
+                    <MinistryIcon ministry={min} size={24} />
+                    <div className="flex-1 min-w-0">
+                      <h4 className={`text-base font-black leading-tight truncate ${isCurrent ? "text-ministral-50" : "text-zinc-900 dark:text-zinc-100"}`}>
+                        {min.label}
+                      </h4>
+                      <p className={`text-[13px] mt-1 flex items-center gap-1.5 flex-wrap ${isCurrent ? "text-ministral-200" : "text-zinc-500 dark:text-zinc-400"}`}>
+                        <span className={`font-mono text-xs px-1.5 py-0.5 rounded ${isCurrent ? "bg-white/10 text-ministral-gold" : "bg-zinc-100 dark:bg-zinc-900"}`}>{min.code}</span>
+                        <span>{min.icon ? "Ícone escolhido" : "Ícone automático"}</span>
+                      </p>
                     </div>
-                    {min.id === ministryId && (
-                      <span className="px-2 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[10px] uppercase font-bold rounded-full">
+                    {isCurrent && (
+                      <span className="px-2 py-0.5 bg-ministral-gold text-ministral-900 text-[10px] uppercase font-black rounded-full shrink-0">
                         Atual
                       </span>
                     )}
                   </div>
-                  <h4 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                    {min.label}
-                  </h4>
-                  <p className="text-zinc-500 dark:text-zinc-400 text-xs mt-0.5">
-                    Sigla: <span className="font-mono bg-zinc-100 dark:bg-zinc-900 px-1 rounded">{min.code}</span>
-                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setIconPickerFor(pickerOpen ? null : min.id)}
+                    aria-expanded={pickerOpen}
+                    className={`min-h-[44px] px-3 rounded-xl text-[13px] font-bold transition-colors ${
+                      isCurrent
+                        ? "bg-white/10 text-ministral-50 hover:bg-white/20"
+                        : "bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    {pickerOpen ? "Fechar ícones" : "Trocar ícone"}
+                  </button>
+
+                  {pickerOpen && (
+                    <div className="animate-fade-in">
+                      <div className="grid grid-cols-6 gap-1.5" role="group" aria-label={`Escolher ícone de ${min.label}`}>
+                        <button
+                          type="button"
+                          disabled={savingIconFor === min.id}
+                          onClick={() => handleSaveMinistryIcon(min, null)}
+                          aria-pressed={!min.icon}
+                          title="Automático pelo nome"
+                          className={`min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors disabled:opacity-50 ${
+                            !min.icon
+                              ? "bg-ministral-gold text-ministral-900"
+                              : isCurrent
+                                ? "bg-white/10 text-ministral-50 hover:bg-white/20"
+                                : "bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                          }`}
+                        >
+                          <Sparkles size={18} aria-hidden="true" />
+                          Auto
+                        </button>
+                        {MINISTRY_ICON_OPTIONS.map((option) => (
+                          <button
+                            key={option.key}
+                            type="button"
+                            disabled={savingIconFor === min.id}
+                            onClick={() => handleSaveMinistryIcon(min, option.key)}
+                            aria-pressed={min.icon === option.key}
+                            aria-label={option.label}
+                            title={option.label}
+                            className={`min-h-[44px] rounded-xl flex items-center justify-center transition-colors disabled:opacity-50 ${
+                              min.icon === option.key
+                                ? "bg-ministral-gold text-ministral-900"
+                                : isCurrent
+                                  ? "bg-white/10 text-ministral-50 hover:bg-white/20"
+                                  : "bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                            }`}
+                          >
+                            <MinistryIconGlyph iconKey={option.key} size={20} />
+                          </button>
+                        ))}
+                      </div>
+                      {savingIconFor === min.id && (
+                        <p className={`text-xs mt-2 flex items-center gap-1.5 ${isCurrent ? "text-ministral-200" : "text-zinc-500"}`}>
+                          <Loader2 size={14} className="animate-spin" /> Salvando ícone...
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               
               {(!ministries || ministries.length === 0) && (
                 <div className="col-span-full py-8 text-center text-zinc-500 dark:text-zinc-400">
