@@ -294,17 +294,16 @@ export const joinMinistry = async (
       .select("id", { count: "exact", head: true })
       .eq("ministry_id", ministryId);
 
-    // Admin setup for first user joined via invite
-    if (isInvite && membersCount === 0 && profile) {
-      await sb.from("profiles").update({ is_admin: true }).eq("id", user.id);
-    }
+    // Primeiro membro via convite vira líder DESTE ministério
+    // (role='admin'), sem ganhar profiles.is_admin da igreja inteira.
+    const initialRole = isInvite && membersCount === 0 ? "admin" : "member";
 
     // Direct Entry
     const { error: joinError } = await sb.from("ministry_members").upsert(
       {
         ministry_id: ministryId,
         profile_id: user.id,
-        role: "member",
+        role: initialRole,
         functions: roles,
       },
       { onConflict: "ministry_id, profile_id" },
