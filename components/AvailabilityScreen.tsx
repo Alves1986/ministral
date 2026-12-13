@@ -3,7 +3,7 @@ import { AvailabilityMap, AvailabilityNotesMap, User, TeamMemberProfile, CustomE
 import { getMonthName, adjustMonth } from '../utils/dateUtils';
 import { ChevronLeft, ChevronRight, Save, CheckCircle2, Moon, Sun, Lock, FileText, Ban, RefreshCw, Check, ShieldAlert, AlertTriangle, Clock } from 'lucide-react';
 import { useToast } from './Toast';
-import { isAvailabilityWindowOpen } from '../utils/availabilityWindow';
+import { getAvailabilityDeadlineInfo, isAvailabilityWindowOpen } from '../utils/availabilityWindow';
 
 interface Props {
   availability: AvailabilityMap; // Now keyed by User ID
@@ -81,21 +81,7 @@ export const AvailabilityScreen: React.FC<Props> = ({
 
   const deadlineInfo = React.useMemo(() => {
       if (!availabilityWindow?.end || availabilityWindow.start?.includes('1970')) return null;
-      const end = new Date(availabilityWindow.end.replace(/Z$/, ''));
-      const now = windowNow;
-      const diffMs = end.getTime() - now.getTime();
-      if (diffMs <= 0) return { expired: true, isUrgent: false, text: 'Prazo encerrado' };
-      const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-      const diffDays = Math.floor(diffHours / 24);
-      const isUrgent = diffHours <= 48;
-      const formattedEnd = end.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + end.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      return {
-          expired: false,
-          isUrgent,
-          text: diffHours < 24 
-              ? `Atenção: o prazo encerra hoje às ${end.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}!`
-              : `Prazo para envio: encerra em ${formattedEnd} (${diffDays}d ${diffHours % 24}h restantes)`
-      };
+      return getAvailabilityDeadlineInfo(availabilityWindow.end, windowNow);
   }, [availabilityWindow, windowNow]);
 
   const canEdit = isAdmin || isWindowOpenForMembers;
