@@ -35,7 +35,10 @@ import { getSupabase } from "./services/supabase/client";
 import { autoSyncIfConnected } from "./services/googleCalendar";
 import { logAuditAction } from "./services/supabase/audit";
 import { normalizeTabAlias } from "./utils/navigation";
-import { sanitizeMessagePreview } from "./utils/joinRequestUtils";
+import {
+  DashboardAnnouncementCard,
+  DashboardAnnouncementEmpty,
+} from "./components/DashboardAnnouncementCard";
 import { FULL_ACCESS_TABS } from "./utils/planPolicy";
 
 import {
@@ -54,6 +57,7 @@ import {
   ListMusic,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Clock,
   Calendar as CalendarIcon,
   Trophy,
@@ -869,22 +873,22 @@ const InnerApp = () => {
         id: "calendar",
         label: "Ver Escala",
         icon: <CalendarIcon size={24} />,
-        color: "bg-secondary",
-        hover: "hover:bg-secondaryHover",
+        color: "bg-ministral-500",
+        hover: "hover:bg-ministral-600",
       },
       {
         id: "availability",
         label: "Ausências",
         icon: <CalendarCheck size={24} />,
-        color: "bg-secondary",
-        hover: "hover:bg-secondaryHover",
+        color: "bg-ministral-500",
+        hover: "hover:bg-ministral-600",
       },
       {
         id: "history",
         label: "Histórico de Escala",
         icon: <HistoryIcon size={24} />,
-        color: "bg-secondary",
-        hover: "hover:bg-secondaryHover",
+        color: "bg-ministral-500",
+        hover: "hover:bg-ministral-600",
       },
       {
         id: "swaps",
@@ -897,8 +901,8 @@ const InnerApp = () => {
         id: "repertoire",
         label: "Repertório",
         icon: <ListMusic size={24} />,
-        color: "bg-secondary",
-        hover: "hover:bg-secondaryHover",
+        color: "bg-ministral-500",
+        hover: "hover:bg-ministral-600",
       },
     ],
     [],
@@ -980,7 +984,14 @@ const InnerApp = () => {
       const eventsThisMonth = events?.filter((e: any) => e.iso?.startsWith(currentMonthPrefix)).length || 0;
       const scheduleEntries = Object.entries(schedule || {});
       const mySchedules = scheduleEntries.filter(([key, member_id]) => member_id === activeUser?.id && key.split('|')[1]?.startsWith(currentMonthPrefix)).length;
-      const activeAnnouncements = announcements?.filter((a: any) => new Date(a.expirationDate) >= new Date()).length || 0;
+      const now = new Date();
+      const isAnnouncementActive = (a: any) =>
+        !a.expirationDate || new Date(a.expirationDate) >= now;
+      const activeAnnouncementList = (announcements || []).filter(isAnnouncementActive);
+      const activeAnnouncements = activeAnnouncementList.length;
+      const unreadAnnouncements = activeAnnouncementList.filter(
+        (a: any) => !(a.readBy || []).some((r: any) => r.userId === activeUser?.id),
+      ).length;
       const emptySchedules = isAdmin ? 0 : 0; // Fixed empty schedules calculation to avoid errors
       // 2. Próximos 3 Eventos
       const upcomingEvents = [...(events || [])]
@@ -989,8 +1000,11 @@ const InnerApp = () => {
         .slice(0, 3);
 
       // 3. Último Aviso
-      const lastAnnouncement = announcements?.filter((a: any) => new Date(a.expirationDate) >= new Date())
-        .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+      const lastAnnouncement = [...activeAnnouncementList].sort(
+        (a: any, b: any) =>
+          new Date(b.timestamp || b.createdAt || 0).getTime() -
+          new Date(a.timestamp || a.createdAt || 0).getTime(),
+      )[0];
 
       return (
         <div className="space-y-4 lg:space-y-5 animate-fade-in w-full max-w-7xl mx-auto px-2 sm:px-4 md:px-0">
@@ -1023,36 +1037,68 @@ const InnerApp = () => {
             </div>
           </div>
 
-          {/* PAINEL DE ESTATÍSTICAS */}
+          {/* PAINEL DE ESTATÍSTICAS — cards de acesso rápido */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 lg:gap-3.5 animate-slide-up" style={{ animationDelay: "0.15s" }}>
-            <div className="bg-white dark:bg-zinc-800 p-2.5 sm:p-3 lg:p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm flex flex-col items-center justify-center text-center">
-              <CalendarIcon className="text-ministral-500 mb-1 lg:mb-1.5" size={20} />
-              <span className="text-xl lg:text-2xl font-black text-zinc-800 dark:text-white">{eventsThisMonth}</span>
-              <span className="text-[10px] lg:text-[11px] text-zinc-500 font-bold uppercase tracking-wider">Cultos no Mês</span>
-            </div>
-            <div className="bg-white dark:bg-zinc-800 p-2.5 sm:p-3 lg:p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm flex flex-col items-center justify-center text-center">
-              <CalendarCheck className="text-secondary mb-1 lg:mb-1.5" size={20} />
-              <span className="text-xl lg:text-2xl font-black text-zinc-800 dark:text-white">{mySchedules}</span>
-              <span className="text-[10px] lg:text-[11px] text-zinc-500 font-bold uppercase tracking-wider">Suas Escalas</span>
-            </div>
-            <div className="bg-white dark:bg-zinc-800 p-2.5 sm:p-3 lg:p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm flex flex-col items-center justify-center text-center">
-              <Megaphone className="text-ministral-gold mb-1 lg:mb-1.5" size={20} />
-              <span className="text-xl lg:text-2xl font-black text-zinc-800 dark:text-white">{activeAnnouncements}</span>
-              <span className="text-[10px] lg:text-[11px] text-zinc-500 font-bold uppercase tracking-wider">Avisos Ativos</span>
-            </div>
-            {isAdmin ? (
-              <div className="bg-white dark:bg-zinc-800 p-2.5 sm:p-3 lg:p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm flex flex-col items-center justify-center text-center">
-                <AlertTriangle className={emptySchedules > 0 ? "text-red-500 mb-1 lg:mb-1.5" : "text-green-500 mb-1 lg:mb-1.5"} size={20} />
-                <span className="text-xl lg:text-2xl font-black text-zinc-800 dark:text-white">{emptySchedules}</span>
-                <span className="text-[10px] lg:text-[11px] text-zinc-500 font-bold uppercase tracking-wider">Escalas Vazias</span>
-              </div>
-            ) : (
-               <div className="bg-white dark:bg-zinc-800 p-2.5 sm:p-3 lg:p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm flex flex-col items-center justify-center text-center">
-                <Crown className="text-purple-500 mb-1 lg:mb-1.5" size={20} />
-                <span className="text-xl lg:text-2xl font-black text-zinc-800 dark:text-white">{ministryConfig.enabledTabs?.length || 0}</span>
-                <span className="text-[10px] lg:text-[11px] text-zinc-500 font-bold uppercase tracking-wider">Módulos</span>
-              </div>
-            )}
+            {[
+              {
+                label: "Cultos no Mês",
+                value: eventsThisMonth,
+                tab: "calendar",
+                aria: "Cultos no mês: abrir calendário",
+                icon: <CalendarIcon size={20} aria-hidden="true" />,
+                iconClass: "text-ministral-500 dark:text-ministral-gold",
+              },
+              {
+                label: "Suas Escalas",
+                value: mySchedules,
+                tab: "calendar",
+                aria: "Suas escalas: abrir calendário",
+                icon: <CalendarCheck size={20} aria-hidden="true" />,
+                iconClass: "text-ministral-500 dark:text-ministral-gold",
+              },
+              {
+                label: "Avisos Ativos",
+                value: activeAnnouncements,
+                tab: "announcements",
+                aria: "Avisos ativos: abrir avisos",
+                icon: <Megaphone size={20} aria-hidden="true" />,
+                iconClass: "text-ministral-gold",
+              },
+              isAdmin
+                ? {
+                    label: "Escalas Vazias",
+                    value: emptySchedules,
+                    tab: "schedule-editor",
+                    aria: "Escalas vazias: abrir central de escalas",
+                    icon: <AlertTriangle size={20} aria-hidden="true" />,
+                    iconClass: emptySchedules > 0 ? "text-red-500" : "text-ministral-gold",
+                  }
+                : {
+                    label: "Módulos",
+                    value: ministryConfig.enabledTabs?.length || 0,
+                    tab: "settings",
+                    aria: "Módulos: abrir configurações",
+                    icon: <Crown size={20} aria-hidden="true" />,
+                    iconClass: "text-ministral-gold",
+                  },
+            ].map((stat) => (
+              <button
+                key={stat.label}
+                type="button"
+                onClick={() => handleTabChange(stat.tab)}
+                aria-label={stat.aria}
+                className="group relative flex min-h-[104px] flex-col items-center justify-center rounded-xl border border-zinc-200 bg-white p-3 text-center shadow-sm transition hover:-translate-y-0.5 hover:border-ministral-gold/60 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ministral-gold focus-visible:ring-offset-2 active:scale-[0.98] dark:border-zinc-700 dark:bg-zinc-800 dark:focus-visible:ring-offset-zinc-900 lg:p-3.5"
+              >
+                <ArrowUpRight
+                  size={16}
+                  aria-hidden="true"
+                  className="absolute right-2.5 top-2.5 text-zinc-400 transition group-hover:text-ministral-gold"
+                />
+                <span className={`mb-1 lg:mb-1.5 ${stat.iconClass}`}>{stat.icon}</span>
+                <span className="text-xl font-black text-zinc-800 dark:text-white lg:text-2xl">{stat.value}</span>
+                <span className="text-[13px] font-bold uppercase leading-tight tracking-wide text-zinc-600 dark:text-zinc-300">{stat.label}</span>
+              </button>
+            ))}
           </div>
 
           {/* Main Layout: NextEventCard full-width, followed by Announcement & Agenda */}
@@ -1090,29 +1136,18 @@ const InnerApp = () => {
               />
             </div>
 
-            {/* Último Aviso (se houver) */}
-            {lastAnnouncement && (
-              <div
-                onClick={() => handleTabChange("announcements")}
-                className="bg-ministral-gold/10 border border-ministral-gold/20 p-3 lg:p-3.5 rounded-xl animate-slide-up cursor-pointer hover:bg-ministral-gold/20 transition-all group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                style={{ animationDelay: "0.25s" }}
-                title="Clique para ver os avisos"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="p-1.5 rounded-lg bg-ministral-gold/20 text-ministral-gold flex-shrink-0">
-                    <Megaphone size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-ministral-gold">Último Aviso</span>
-                      <span className="text-zinc-400 dark:text-zinc-600">•</span>
-                      <h4 className="font-bold text-xs lg:text-sm text-zinc-900 dark:text-white truncate">{lastAnnouncement.title}</h4>
-                    </div>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-300 truncate whitespace-pre-line">{sanitizeMessagePreview(lastAnnouncement.message)}</p>
-                  </div>
-                </div>
-                <span className="text-[11px] text-ministral-gold font-bold group-hover:underline whitespace-nowrap self-end sm:self-center">Ver todos avisos →</span>
-              </div>
+            {/* Último Aviso (ou estado vazio compacto) */}
+            {lastAnnouncement ? (
+              <DashboardAnnouncementCard
+                key={lastAnnouncement.id}
+                announcement={lastAnnouncement}
+                unreadCount={unreadAnnouncements}
+                onOpenAll={() => handleTabChange("announcements")}
+              />
+            ) : (
+              <DashboardAnnouncementEmpty
+                onOpenAll={() => handleTabChange("announcements")}
+              />
             )}
 
             {/* Card Agenda (Abaixo do Card da Equipe Escalada com Mais Espaço) */}
@@ -1126,14 +1161,14 @@ const InnerApp = () => {
                     <h3 className="font-bold text-sm lg:text-base text-zinc-900 dark:text-white leading-tight">
                       Agenda
                     </h3>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <p className="text-[13px] text-zinc-600 dark:text-zinc-300">
                       Próximos cultos e programações
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => handleTabChange('calendar')}
-                  className="text-xs text-secondary hover:underline font-bold px-3 py-1.5 rounded-lg hover:bg-secondary/10 transition-colors inline-flex items-center gap-1"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-ministral-700 transition-colors hover:bg-ministral-gold/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ministral-gold dark:text-ministral-gold"
                 >
                   Ver Todos →
                 </button>
@@ -1141,10 +1176,12 @@ const InnerApp = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {upcomingEvents.length > 0 ? upcomingEvents.map((ev: any) => (
-                  <div
+                  <button
+                    type="button"
                     key={ev.iso}
                     onClick={() => handleTabChange('calendar')}
-                    className="flex items-center gap-3 p-3 bg-zinc-50/80 dark:bg-zinc-900/60 hover:bg-zinc-100 dark:hover:bg-zinc-700/60 rounded-xl border border-zinc-200/70 dark:border-zinc-700/60 transition-all duration-200 hover:shadow-sm hover:-translate-y-0.5 cursor-pointer group"
+                    aria-label={`${ev.title}: abrir calendário`}
+                    className="group flex min-h-11 w-full items-center gap-3 rounded-xl border border-zinc-200/70 bg-zinc-50/80 p-3 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-ministral-gold/60 hover:bg-zinc-100 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ministral-gold dark:border-zinc-700/60 dark:bg-zinc-900/60 dark:hover:bg-zinc-700/60"
                   >
                     <div className="flex flex-col items-center justify-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl w-12 h-12 flex-shrink-0 shadow-xs group-hover:border-ministral-500/40 transition-colors">
                       <span className="text-[10px] text-ministral-500 font-extrabold uppercase tracking-wider">
@@ -1163,7 +1200,7 @@ const InnerApp = () => {
                         <span>{ev.iso.split('T')[1]?.substring(0,5) || "Horário a definir"}</span>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 )) : (
                   <p className="text-xs text-zinc-500 py-3 col-span-full text-center">Nenhum evento futuro encontrado.</p>
                 )}
@@ -1183,13 +1220,13 @@ const InnerApp = () => {
                   <button
                     key={action.id}
                     onClick={() => handleTabChange(action.id)}
-                    className="group relative flex flex-col items-center justify-center p-2.5 lg:p-3 bg-white dark:bg-zinc-800/50 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm transition-all duration-300 hover:shadow-md hover:-translate-y-0.5 active:scale-95 overflow-hidden"
+                    className="group relative flex min-h-11 flex-col items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-white p-2.5 shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-ministral-gold/60 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ministral-gold active:scale-95 dark:border-zinc-700 dark:bg-zinc-800/50 lg:p-3"
                   >
                     <div className={`absolute top-0 left-0 w-full h-0.5 ${action.color} opacity-80`}></div>
                     <div className={`mb-1.5 p-1.5 rounded-lg ${action.color} text-white shadow-sm transition-transform group-hover:scale-105`}>
                       {action.icon}
                     </div>
-                    <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 tracking-tight text-center">
+                    <span className="text-center text-[13px] font-bold tracking-tight text-zinc-800 dark:text-zinc-200">
                       {action.label}
                     </span>
                   </button>
