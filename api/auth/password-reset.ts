@@ -19,8 +19,11 @@
 // - Resposta sempre genérica (anti-enumeração): conta existente, inexistente
 //   e rate limit recebem exatamente a mesma resposta. O link nunca volta
 //   na resposta HTTP.
-// - redirectTo sai do APP_ORIGIN configurado no servidor; o header Origin
-//   da requisição nunca é usado (evita link apontando para domínio alheio).
+// - O link sai sempre da origem do app (https://ministral.app, ou
+//   AUTH_APP_ORIGIN https válido): APP_ORIGIN/APP_DOMAIN genéricos são
+//   ignorados aqui — em produção o APP_ORIGIN é o da página de vendas e
+//   o link caiu em vendas.ministral.app, sem tela de nova senha (22/12).
+//   O header Origin da requisição também nunca é usado.
 // - Rate limit best-effort em memória por e-mail+IP (instância quente da
 //   Vercel). Não substitui um limitador distribuído, mas corta abuso óbvio.
 // - Logs sem e-mail completo, sem link e sem segredo.
@@ -32,6 +35,7 @@ import {
   buildPasswordResetLink,
   isValidEmail,
   normalizeEmail,
+  resolvePasswordRecoveryOrigin,
 } from '../../utils/passwordRecovery.js';
 
 export const GENERIC_RESPONSE_MESSAGE =
@@ -48,7 +52,11 @@ export interface PasswordResetConfig {
   supabaseUrl: string;
   serviceRoleKey: string;
   resendApiKey: string;
-  appOrigin: string;
+  /**
+   * Override opcional da origem do link (AUTH_APP_ORIGIN). Vazio/inválido
+   * cai na origem canônica https://ministral.app. APP_ORIGIN não entra.
+   */
+  authAppOrigin: string;
 }
 
 export interface PasswordResetDeps {
@@ -71,7 +79,7 @@ function cleanEnv(value: string | undefined): string {
   return (value || '').trim().replace(/^["']|["']$/g, '');
 }
 
-function readConfigFromEnv(): PasswordResetConfig {
+export function readConfigFromEnv(): PasswordResetConfig {
   const emailConfig = getEmailConfig();
   return {
     supabaseUrl: cleanEnv(
@@ -83,9 +91,12 @@ function readConfigFromEnv(): PasswordResetConfig {
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY,
     ),
     resendApiKey: emailConfig.apiKey,
-    // APP_ORIGIN do servidor (getEmailConfig já aplica o padrão
-    // https://ministral.app). Nunca o Origin da requisição.
-    appOrigin: emailConfig.appOrigin.replace(/\/+$/, ''),
+    // Só AUTH_APP_ORIGIN pode trocar a origem do link. O APP_ORIGIN do
+    // getEmailConfig é ignorado de propósito: em produção ele aponta
+    // para vendas.ministral.app e o link de recuperação caiu na página
+    // de vendas (22/12). Sem AUTH_APP_ORIGIN válido, vale o canônico
+    // https://ministral.app (resolvePasswordRecoveryOrigin).
+    authAppOrigin: cleanEnv(process.env.AUTH_APP_ORIGIN),
   };
 }
 
@@ -292,17 +303,24 @@ export function createPasswordResetHandler(deps: PasswordResetDeps) {
       return genericOk();
     }
 
+    // Origem do link resolvida aqui: canônica do app, salvo override
+    // AUTH_APP_ORIGIN https válido. APP_ORIGIN (vendas) nunca vaza.
+    const recoveryOrigin = resolvePasswordRecoveryOrigin({
+      authAppOrigin: config.authAppOrigin,
+    });
+
     try {
       const { actionLink, hashedToken, errorMessage } = await deps.generateRecoveryLink({
         email,
         // Só importa para o fallback legado (action_link); o link novo é
         // montado aqui e não depende da allowlist de redirect do Supabase.
-        redirectTo: `${config.appOrigin}${PASSWORD_RESET_PATH}`,
+        // Mesmo no fallback, o redirect volta para o app, não para vendas.
+        redirectTo: `${recoveryOrigin}${PASSWORD_RESET_PATH}`,
         config,
       });
 
       const resetLink = hashedToken
-        ? buildPasswordResetLink(config.appOrigin, hashedToken)
+        ? buildPasswordResetLink(recoveryOrigin, hashedToken)
         : actionLink;
       if (resetLink && !hashedToken) {
         logError(

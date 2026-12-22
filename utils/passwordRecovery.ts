@@ -204,14 +204,46 @@ export function parsePasswordRecoveryLink(input: {
 }
 
 /**
+ * Origem canônica do app para o link de redefinição de senha.
+ * O link NUNCA sai do APP_ORIGIN/APP_DOMAIN genéricos: em produção o
+ * APP_ORIGIN aponta para a página de vendas (vendas.ministral.app) e o
+ * link do e-mail caiu lá, onde não existe a tela de nova senha (falha
+ * real de 22/12). Só a variável dedicada AUTH_APP_ORIGIN pode trocar a
+ * origem, e apenas se for uma origem https válida.
+ */
+export const PASSWORD_RECOVERY_CANONICAL_ORIGIN = 'https://ministral.app';
+
+export function resolvePasswordRecoveryOrigin(input?: {
+  authAppOrigin?: string | null;
+  /** Ignorados de propósito: APP_ORIGIN/APP_DOMAIN podem ser de vendas. */
+  appOrigin?: string | null;
+  appDomain?: string | null;
+}): string {
+  const raw = (input?.authAppOrigin || '').trim().replace(/^["']|["']$/g, '');
+  if (!raw) return PASSWORD_RECOVERY_CANONICAL_ORIGIN;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || !url.hostname) {
+      return PASSWORD_RECOVERY_CANONICAL_ORIGIN;
+    }
+    // Só a origem (esquema + host + porta): caminho/query/hash não entram.
+    return url.origin;
+  } catch {
+    return PASSWORD_RECOVERY_CANONICAL_ORIGIN;
+  }
+}
+
+/**
  * Monta o link do e-mail de redefinição a partir do hashed_token do
  * admin.generateLink. Não usa o action_link do Supabase: aquele faz GET em
  * /auth/v1/verify e consome o token de uso único antes de o app abrir
  * (scanner/prefetch queima o link; com outra sessão viva no navegador, o
  * app entrava na conta antiga e a segunda abertura já dizia "expirado").
+ * A origem passa pela resolução canônica: mesmo que quem chama passe uma
+ * origem http/inválida, o link sai de https://ministral.app.
  */
-export function buildPasswordResetLink(appOrigin: string, hashedToken: string): string {
-  const origin = appOrigin.replace(/\/+$/, '');
+export function buildPasswordResetLink(recoveryOrigin: string, hashedToken: string): string {
+  const origin = resolvePasswordRecoveryOrigin({ authAppOrigin: recoveryOrigin });
   const query = new URLSearchParams({ token_hash: hashedToken, type: 'recovery' });
   return `${origin}${PASSWORD_RESET_PATH}?${query.toString()}`;
 }
