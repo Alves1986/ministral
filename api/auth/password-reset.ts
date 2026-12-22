@@ -6,6 +6,13 @@
 // alta chance de cair em spam) — membros pediam o link e ele nunca chegava.
 // Aqui o link de recuperação é gerado no servidor (admin.generateLink, que
 // NÃO envia e-mail) e quem envia é o Resend, pelo domínio do Ministral.
+// O e-mail leva /redefinir-senha?token_hash=... (hashed_token), NÃO o
+// action_link do Supabase: o action_link faz GET em /auth/v1/verify e
+// consome o token de uso único antes de o app abrir — scanner de e-mail/
+// prefetch queimava o link e, com outra sessão viva no navegador, o app
+// entrava na conta antiga; na segunda abertura, "link expirado" (falha
+// real do teste de 22/12). Com token_hash, o token só é consumido quando
+// o app chama verifyOtp via POST, já na tela de nova senha.
 //
 // Segurança:
 // - Nunca envia senha em texto puro: só o link de redefinição do Supabase.
@@ -20,7 +27,12 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { getEmailConfig, sendEmail, type SendEmailInput } from '../../services/email/resend.js';
-import { isValidEmail, normalizeEmail } from '../../utils/passwordRecovery.js';
+import {
+  PASSWORD_RESET_PATH,
+  buildPasswordResetLink,
+  isValidEmail,
+  normalizeEmail,
+} from '../../utils/passwordRecovery.js';
 
 export const GENERIC_RESPONSE_MESSAGE =
   'Se houver uma conta com esse e-mail, enviamos um link para redefinir a senha. Verifique sua caixa de entrada e também a caixa de spam.';
@@ -45,7 +57,11 @@ export interface PasswordResetDeps {
     email: string;
     redirectTo: string;
     config: PasswordResetConfig;
-  }) => Promise<{ actionLink: string | null; errorMessage: string | null }>;
+  }) => Promise<{
+    actionLink: string | null;
+    hashedToken: string | null;
+    errorMessage: string | null;
+  }>;
   sendEmail: (input: SendEmailInput) => Promise<{ error: { message: string } | null }>;
   now?: () => number;
   logError?: (message: string) => void;
@@ -77,7 +93,11 @@ async function generateRecoveryLinkWithSupabase(input: {
   email: string;
   redirectTo: string;
   config: PasswordResetConfig;
-}): Promise<{ actionLink: string | null; errorMessage: string | null }> {
+}): Promise<{
+  actionLink: string | null;
+  hashedToken: string | null;
+  errorMessage: string | null;
+}> {
   const supabaseAdmin = createClient(input.config.supabaseUrl, input.config.serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -87,9 +107,13 @@ async function generateRecoveryLinkWithSupabase(input: {
     options: { redirectTo: input.redirectTo },
   });
   if (error) {
-    return { actionLink: null, errorMessage: error.message };
+    return { actionLink: null, hashedToken: null, errorMessage: error.message };
   }
-  return { actionLink: data?.properties?.action_link || null, errorMessage: null };
+  return {
+    actionLink: data?.properties?.action_link || null,
+    hashedToken: data?.properties?.hashed_token || null,
+    errorMessage: null,
+  };
 }
 
 /** a***@dominio.com — o bastante para depurar, sem expor o e-mail inteiro. */
@@ -269,22 +293,33 @@ export function createPasswordResetHandler(deps: PasswordResetDeps) {
     }
 
     try {
-      const { actionLink, errorMessage } = await deps.generateRecoveryLink({
+      const { actionLink, hashedToken, errorMessage } = await deps.generateRecoveryLink({
         email,
-        redirectTo: `${config.appOrigin}/?recovery=1`,
+        // Só importa para o fallback legado (action_link); o link novo é
+        // montado aqui e não depende da allowlist de redirect do Supabase.
+        redirectTo: `${config.appOrigin}${PASSWORD_RESET_PATH}`,
         config,
       });
 
-      if (!actionLink) {
+      const resetLink = hashedToken
+        ? buildPasswordResetLink(config.appOrigin, hashedToken)
+        : actionLink;
+      if (resetLink && !hashedToken) {
+        logError(
+          `hashed_token ausente para ${maskEmail(email)}; usando action_link legado.`,
+        );
+      }
+
+      if (!resetLink) {
         // Usuário inexistente cai aqui (o Supabase retorna erro). A resposta
         // continua genérica para não revelar se a conta existe.
         logError(
-          `Link de recuperação não gerado para ${maskEmail(email)}: ${errorMessage || 'sem action_link'}`,
+          `Link de recuperação não gerado para ${maskEmail(email)}: ${errorMessage || 'sem link'}`,
         );
         return genericOk();
       }
 
-      const { subject, html, text } = buildPasswordResetEmail(actionLink);
+      const { subject, html, text } = buildPasswordResetEmail(resetLink);
       const result = await deps.sendEmail({ to: email, subject, html, text });
       if (result.error) {
         logError(

@@ -34,6 +34,8 @@ import { subscribeUserToPush } from "./utils/pushUtils";
 import { getSupabase } from "./services/supabase/client";
 import {
   PASSWORD_RECOVERY_FLAG_KEY,
+  PASSWORD_RECOVERY_VERIFIED_KEY,
+  PASSWORD_RESET_PATH,
   hasPasswordRecoveryMarker,
 } from "./utils/passwordRecovery";
 import { autoSyncIfConnected } from "./services/googleCalendar";
@@ -377,8 +379,11 @@ const InnerApp = () => {
     // sessão, então num reload a tela de nova senha sumia, a sessão de
     // recuperação persistia ("entra direto" sem trocar a senha) e, quando
     // ela caía, a pessoa ficava trancada fora. Agora vale qualquer um:
-    // hash type=recovery, query ?recovery=1 (nosso redirectTo) ou a flag
-    // da aba (sobrevive ao reload).
+    // rota /redefinir-senha (link novo com token_hash), hash type=recovery,
+    // query ?recovery=1 (legado) ou a flag da aba (sobrevive ao reload).
+    // A rota é detectada antes de qualquer tela do app, mesmo com outra
+    // conta logada no navegador (falha real de 22/12: o link abriu logado
+    // na conta antiga e nunca mostrou a tela de nova senha).
     let storedFlag: string | null = null;
     try {
       storedFlag = sessionStorage.getItem(PASSWORD_RECOVERY_FLAG_KEY);
@@ -388,6 +393,7 @@ const InnerApp = () => {
     const detected = hasPasswordRecoveryMarker({
       hash: window.location.hash,
       search: window.location.search,
+      pathname: window.location.pathname,
       storedFlag,
     });
     if (detected) {
@@ -421,20 +427,39 @@ const InnerApp = () => {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Concluir ou cancelar a recuperação limpa flag + query + hash, para a
-  // tela não reabrir no próximo reload/login.
+  // Concluir ou cancelar a recuperação limpa flags + token/query/hash e
+  // volta a URL para '/' sem recarregar, para a tela não reabrir no
+  // próximo reload/login.
   const clearPasswordRecovery = useCallback(() => {
     try {
       sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG_KEY);
+      sessionStorage.removeItem(PASSWORD_RECOVERY_VERIFIED_KEY);
     } catch {
       // idem acima
     }
     const url = new URL(window.location.href);
+    if (url.pathname.replace(/\/+$/, "") === PASSWORD_RESET_PATH) {
+      url.pathname = "/";
+    }
     url.searchParams.delete("recovery");
+    url.searchParams.delete("token_hash");
+    url.searchParams.delete("type");
     url.hash = "";
     window.history.replaceState({}, "", url.toString());
     setIsRecovery(false);
   }, []);
+
+  // Senha salva: processa a sessão da conta recuperada ANTES de liberar o
+  // app, para abrir já logado nela — nunca na conta que estava no
+  // navegador antes do link, e sem passar pela tela de login.
+  const handlePasswordUpdated = useCallback(async () => {
+    try {
+      await refreshSession();
+    } catch {
+      // O SIGNED_IN do verifyOtp também processa a sessão; não travar aqui.
+    }
+    clearPasswordRecovery();
+  }, [refreshSession, clearPasswordRecovery]);
 
   // O token deve ser mantido na URL para permitir recarregamento da página
   // A limpeza só deve ocorrer após validação/uso bem-sucedido no InviteScreen
@@ -2014,7 +2039,7 @@ const InnerApp = () => {
   if (isRecovery) {
     return (
       <UpdatePasswordScreen
-        onPasswordUpdated={clearPasswordRecovery}
+        onPasswordUpdated={handlePasswordUpdated}
         onCancel={clearPasswordRecovery}
       />
     );
