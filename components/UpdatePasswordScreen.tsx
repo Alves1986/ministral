@@ -1,54 +1,139 @@
-import React, { useState } from 'react';
-import { Lock, Eye, EyeOff, Loader2, Key } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lock, Eye, EyeOff, Loader2, Key, Check, X } from 'lucide-react';
 import { getSupabase } from '../services/supabase/client';
 import { getSystemLogo } from '../utils/branding';
+import {
+  PASSWORD_POLICY_RULES,
+  PASSWORD_RECOVERY_FLAG_KEY,
+  checkPasswordPolicy,
+  isSessionExpiredAuthError,
+  translateAuthError,
+} from '../utils/passwordRecovery';
 
-export const UpdatePasswordScreen: React.FC<{ onPasswordUpdated: () => void }> = ({ onPasswordUpdated }) => {
+interface UpdatePasswordScreenProps {
+  /** Senha trocada (já com signOut feito): volta para a tela de login. */
+  onPasswordUpdated: () => void;
+  /** Cancelou ou a sessão de recuperação expirou: volta para a tela de login. */
+  onCancel?: () => void;
+}
+
+export const UpdatePasswordScreen: React.FC<UpdatePasswordScreenProps> = ({
+  onPasswordUpdated,
+  onCancel,
+}) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [success, setSuccess] = useState(false);
+  // null = ainda conferindo; false = sem sessão de recuperação (link expirado)
+  const [hasSession, setHasSession] = useState<boolean | null>(null);
+
+  const policy = checkPasswordPolicy(password);
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
+  const canSubmit = policy.isValid && passwordsMatch && hasSession === true && !loading;
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const sb = getSupabase();
+        if (!sb) {
+          if (!cancelled) setHasSession(false);
+          return;
+        }
+        const { data } = await sb.auth.getSession();
+        if (!cancelled) setHasSession(Boolean(data.session));
+      } catch {
+        if (!cancelled) setHasSession(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /**
+   * Saída sem trocar a senha (cancelar / pedir novo link): encerra a sessão
+   * de recuperação e limpa a flag. Sem o signOut, a sessão persistia e a
+   * pessoa "entrava direto" sem saber a senha — e ficava trancada fora
+   * quando a sessão caía.
+   */
+  const leaveToLogin = async () => {
+    try {
+      sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG_KEY);
+    } catch {
+      // sessionStorage indisponível: o App também limpa a flag.
+    }
+    try {
+      const sb = getSupabase();
+      if (sb) await sb.auth.signOut();
+    } catch {
+      // Mesmo se o signOut falhar, volta ao login; a flag já foi limpa.
+    }
+    if (onCancel) {
+      onCancel();
+    } else {
+      onPasswordUpdated();
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password || !confirmPassword) return;
-
-    // nosemgrep: rules.ajinabraham.njsscan.crypto.timing_attack_node.node_timing_attack
-    if (password !== confirmPassword) {
-      setErrorMsg("As senhas não coincidem.");
-      return;
-    }
-
-    if (password.length < 6) {
-      setErrorMsg("A senha deve ter no mínimo 6 caracteres.");
-      return;
-    }
+    if (!canSubmit) return;
 
     setLoading(true);
     setErrorMsg('');
 
     try {
       const sb = getSupabase();
-      if (!sb) throw new Error("Supabase não inicializado");
+      if (!sb) throw new Error('Supabase não inicializado');
 
       const { error } = await sb.auth.updateUser({ password });
 
       if (error) {
-        setErrorMsg(error.message);
-      } else {
-        setSuccess(true);
-        setTimeout(() => {
-          onPasswordUpdated();
-        }, 2000);
+        if (isSessionExpiredAuthError(error.message, error.code)) {
+          setHasSession(false);
+        }
+        setErrorMsg(translateAuthError(error.message, error.code));
+        setLoading(false);
+        return;
       }
-    } catch (err: any) {
-      setErrorMsg("Erro ao atualizar a senha.");
-    } finally {
+
+      setSuccess(true);
+      // Encerra a sessão de recuperação para a pessoa entrar já com a senha
+      // nova: prova imediata de que a senha funciona e nada de sessão
+      // "emprestada" do link continuando aberta.
+      try {
+        sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG_KEY);
+      } catch {
+        // idem leaveToLogin
+      }
+      try {
+        await sb.auth.signOut();
+      } catch {
+        // A senha já foi trocada; segue para o login mesmo assim.
+      }
+      setTimeout(() => {
+        onPasswordUpdated();
+      }, 1600);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : '';
+      setErrorMsg(translateAuthError(message));
       setLoading(false);
     }
   };
+
+  const renderRule = (ok: boolean, label: string) => (
+    <li
+      key={label}
+      className={`flex items-center gap-2 text-xs font-bold ${ok ? 'text-emerald-400' : 'text-slate-500'}`}
+    >
+      {ok ? <Check size={14} /> : <X size={14} />}
+      {label}
+    </li>
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans">
@@ -75,52 +160,101 @@ export const UpdatePasswordScreen: React.FC<{ onPasswordUpdated: () => void }> =
                 <Key size={32} />
               </div>
               <h2 className="text-xl font-bold text-white">Senha atualizada!</h2>
-              <p className="text-slate-400 text-sm">Sua senha foi redefinida com sucesso. Redirecionando...</p>
+              <p className="text-slate-400 text-sm">Sua senha foi redefinida com sucesso. Entre novamente com a nova senha.</p>
+            </div>
+          ) : hasSession === null ? (
+            <div className="flex flex-col items-center justify-center text-center space-y-4 py-8">
+              <Loader2 size={28} className="animate-spin text-ministral-500" />
+              <p className="text-slate-400 text-sm">Conferindo seu link de recuperação...</p>
+            </div>
+          ) : hasSession === false ? (
+            <div className="space-y-6">
+              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-bold text-center leading-relaxed">
+                Este link de recuperação expirou ou já foi usado. Peça um novo link
+                em &quot;Esqueci minha senha&quot; na tela de login.
+              </div>
+              <button
+                type="button"
+                onClick={leaveToLogin}
+                className="w-full bg-ministral-500 hover:bg-ministral-600 text-white font-black py-4 rounded-2xl shadow-xl shadow-ministral-500/20 transition-all active:scale-95 flex items-center justify-center gap-3 uppercase tracking-widest text-xs disabled:opacity-50 border-b-4 border-secondary/30"
+              >
+                Pedir um novo link
+              </button>
+              <button
+                type="button"
+                onClick={leaveToLogin}
+                className="w-full py-2 text-xs font-black text-slate-500 hover:text-white uppercase tracking-widest transition-colors"
+              >
+                Voltar ao login
+              </button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Nova Senha</label>
+                <label htmlFor="new-password" className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Nova Senha</label>
                 <div className="relative group">
                   <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-600 group-focus-within:text-secondary transition-colors" />
                   <input
+                    id="new-password"
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     placeholder="••••••••"
+                    autoComplete="new-password"
                     className="w-full bg-slate-950 border border-white/5 focus:border-secondary/50 focus:ring-2 focus:ring-secondary/20 text-white rounded-2xl py-4 pl-12 pr-12 outline-none transition-all placeholder:text-slate-700 text-sm font-bold"
                     disabled={loading}
                   />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-600 hover:text-white">
+                  <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-600 hover:text-white">
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </div>
               </div>
 
+              <ul className="space-y-1.5 ml-1" aria-live="polite">
+                {PASSWORD_POLICY_RULES.map((rule) => renderRule(policy[rule.key], rule.label))}
+              </ul>
+
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Confirmar Nova Senha</label>
+                <label htmlFor="confirm-new-password" className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Confirmar Nova Senha</label>
                 <div className="relative group">
                   <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-600 group-focus-within:text-secondary transition-colors" />
                   <input
+                    id="confirm-new-password"
                     type={showPassword ? "text" : "password"}
                     value={confirmPassword}
                     onChange={e => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
+                    autoComplete="new-password"
                     className="w-full bg-slate-950 border border-white/5 focus:border-secondary/50 focus:ring-2 focus:ring-secondary/20 text-white rounded-2xl py-4 pl-12 pr-12 outline-none transition-all placeholder:text-slate-700 text-sm font-bold"
                     disabled={loading}
                   />
                 </div>
+                {confirmPassword.length > 0 && (
+                  <ul className="ml-1">
+                    {renderRule(passwordsMatch, passwordsMatch ? 'As senhas coincidem' : 'As senhas não coincidem')}
+                  </ul>
+                )}
               </div>
 
-              {errorMsg && <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-bold animate-slide-up text-center">{errorMsg}</div>}
+              {errorMsg && <div role="alert" aria-live="assertive" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-bold animate-slide-up text-center">{errorMsg}</div>}
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-ministral-500 hover:bg-ministral-600 text-white font-black py-4 rounded-2xl shadow-xl shadow-ministral-500/20 transition-all active:scale-95 flex items-center justify-center gap-3 uppercase tracking-widest text-xs disabled:opacity-50 border-b-4 border-secondary/30"
-              >
-                {loading ? <Loader2 size={20} className="animate-spin" /> : "Atualizar Senha"}
-              </button>
+              <div className="flex flex-col gap-3">
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="w-full bg-ministral-500 hover:bg-ministral-600 text-white font-black py-4 rounded-2xl shadow-xl shadow-ministral-500/20 transition-all active:scale-95 flex items-center justify-center gap-3 uppercase tracking-widest text-xs disabled:opacity-50 border-b-4 border-secondary/30"
+                >
+                  {loading ? <Loader2 size={20} className="animate-spin" /> : "Atualizar Senha"}
+                </button>
+                <button
+                  type="button"
+                  onClick={leaveToLogin}
+                  disabled={loading}
+                  className="w-full py-2 text-xs font-black text-slate-500 hover:text-white uppercase tracking-widest transition-colors disabled:opacity-50"
+                >
+                  Cancelar e voltar ao login
+                </button>
+              </div>
             </form>
           )}
         </div>

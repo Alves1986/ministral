@@ -32,6 +32,10 @@ import {
 } from "./utils/pdfGenerator";
 import { subscribeUserToPush } from "./utils/pushUtils";
 import { getSupabase } from "./services/supabase/client";
+import {
+  PASSWORD_RECOVERY_FLAG_KEY,
+  hasPasswordRecoveryMarker,
+} from "./utils/passwordRecovery";
 import { autoSyncIfConnected } from "./services/googleCalendar";
 import { logAuditAction } from "./services/supabase/audit";
 import { normalizeTabAlias } from "./utils/navigation";
@@ -367,11 +371,70 @@ const InnerApp = () => {
   });
 
   const [isRecovery, setIsRecovery] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      return window.location.hash.includes("type=recovery");
+    if (typeof window === "undefined") return false;
+    // Detecção robusta do retorno do link de recuperação. Antes só olhava o
+    // hash inicial: o cliente do Supabase consome/limpa o hash ao criar a
+    // sessão, então num reload a tela de nova senha sumia, a sessão de
+    // recuperação persistia ("entra direto" sem trocar a senha) e, quando
+    // ela caía, a pessoa ficava trancada fora. Agora vale qualquer um:
+    // hash type=recovery, query ?recovery=1 (nosso redirectTo) ou a flag
+    // da aba (sobrevive ao reload).
+    let storedFlag: string | null = null;
+    try {
+      storedFlag = sessionStorage.getItem(PASSWORD_RECOVERY_FLAG_KEY);
+    } catch {
+      storedFlag = null;
     }
-    return false;
+    const detected = hasPasswordRecoveryMarker({
+      hash: window.location.hash,
+      search: window.location.search,
+      storedFlag,
+    });
+    if (detected) {
+      try {
+        sessionStorage.setItem(PASSWORD_RECOVERY_FLAG_KEY, "1");
+      } catch {
+        // Sem sessionStorage, a query/hash ainda seguram esta abertura.
+      }
+    }
+    return detected;
   });
+
+  // O Supabase avisa PASSWORD_RECOVERY quando processa o link (o hash pode
+  // já ter sido limpo nesse ponto). Sem este listener, a tela dependia só
+  // da leitura inicial da URL.
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        try {
+          sessionStorage.setItem(PASSWORD_RECOVERY_FLAG_KEY, "1");
+        } catch {
+          // idem acima
+        }
+        setIsRecovery(true);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // Concluir ou cancelar a recuperação limpa flag + query + hash, para a
+  // tela não reabrir no próximo reload/login.
+  const clearPasswordRecovery = useCallback(() => {
+    try {
+      sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG_KEY);
+    } catch {
+      // idem acima
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete("recovery");
+    url.hash = "";
+    window.history.replaceState({}, "", url.toString());
+    setIsRecovery(false);
+  }, []);
 
   // O token deve ser mantido na URL para permitir recarregamento da página
   // A limpeza só deve ocorrer após validação/uso bem-sucedido no InviteScreen
@@ -1946,15 +2009,13 @@ const InnerApp = () => {
 
   // --- Conditional Rendering ---
 
+  // Recuperação de senha bloqueia o app inteiro até concluir ou cancelar:
+  // a sessão do link não vira "login direto" sem trocar a senha.
   if (isRecovery) {
     return (
       <UpdatePasswordScreen
-        onPasswordUpdated={() => {
-          setIsRecovery(false);
-          const url = new URL(window.location.href);
-          url.hash = '';
-          window.history.replaceState({}, "", url.toString());
-        }}
+        onPasswordUpdated={clearPasswordRecovery}
+        onCancel={clearPasswordRecovery}
       />
     );
   }
