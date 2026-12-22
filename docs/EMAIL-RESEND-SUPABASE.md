@@ -4,7 +4,7 @@ Existem **dois caminhos** de e-mail no Ministral. Não confunda:
 
 | Caminho | Quem envia | Situação |
 | --- | --- | --- |
-| Redefinição de senha ("Esqueci minha senha") | Nosso servidor gera o link (`api/auth/password-reset.ts`) e envia pelo **Resend** (`services/email/resend.ts`) | **Pronto no código** — não depende do painel do Supabase |
+| Redefinição de senha ("Esqueci minha senha") | Nosso servidor gera o link (`api/auth/password-reset.ts`) e envia pelo **Resend** (`services/email/resend.ts`) | **Pronto no código** — não depende do painel do Supabase nem da allowlist de redirect dele |
 | Demais e-mails de autenticação do Supabase: confirmação de cadastro de igreja/líder, troca de e-mail, convite do Auth | O **próprio Supabase Auth** envia, pelo SMTP configurado no painel dele | Precisa da configuração de painel abaixo (Custom SMTP apontando para o Resend) |
 
 > A parte do Custom SMTP é **configuração de painel**, não entra no código e
@@ -38,8 +38,13 @@ link de senha e o e-mail não chegar. Com o Resend, os e-mails saem do domínio
 4. Em **Authentication → URL Configuration**:
    - **Site URL**: `https://ministral.app`
    - **Redirect URLs**: adicione `https://ministral.app/**`
-     (é o que permite o link de recuperação voltar para
-     `https://ministral.app/?recovery=1`).
+     (vale para os links que o próprio Supabase gera: confirmação de
+     cadastro, troca de e-mail etc. O link de redefinição de senha do app
+     **não** depende disso: ele aponta direto para
+     `https://ministral.app/redefinir-senha?token_hash=...&type=recovery`
+     e o token só é consumido quando o app chama `verifyOtp` — abrir o
+     link, scanner de e-mail ou prefetch não queima o token, e a tela de
+     nova senha abre mesmo com outra conta logada no navegador).
 5. Teste: cadastre uma igreja/líder de teste e confira se o e-mail de
    confirmação chega vindo do domínio `ministral.app` (e não cai em spam).
 
@@ -73,7 +78,8 @@ Assunto: `Confirme a troca do seu e-mail no Ministral`
 ### Reset password (redefinição de senha)
 
 Este template **não é mais usado** pelo fluxo do app (o link agora é gerado no
-servidor e enviado pelo Resend com o modelo de `api/auth/password-reset.ts`).
+servidor, aponta para `/redefinir-senha?token_hash=...` no próprio app e é
+enviado pelo Resend com o modelo de `api/auth/password-reset.ts`).
 Ele só apareceria se alguém disparasse a recuperação direto pelo painel/API do
 Supabase. Mesmo assim, vale deixar em português:
 

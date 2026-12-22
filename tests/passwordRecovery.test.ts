@@ -1,10 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  buildPasswordResetLink,
   checkPasswordPolicy,
   hasPasswordRecoveryMarker,
   isSessionExpiredAuthError,
   isValidEmail,
   normalizeEmail,
+  parsePasswordRecoveryLink,
+  requestPasswordResetLink,
+  runPasswordRecoveryVerification,
   translateAuthError,
 } from '../utils/passwordRecovery';
 import type { SendEmailInput } from '../services/email/resend';
@@ -178,7 +182,7 @@ function mockReq(email: unknown, ip = '203.0.113.10') {
 describe('handler de redefinição de senha', () => {
   it('conta existente: envia pelo Resend e responde genérico, sem o link', async () => {
     const actionLink = 'https://exemplo.supabase.co/auth/v1/verify?token=segredo&type=recovery';
-    const generateRecoveryLink = vi.fn(async () => ({ actionLink, errorMessage: null }));
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink, hashedToken: 'hash-do-token', errorMessage: null }));
     const sendEmail = vi.fn(async (_input: SendEmailInput) => ({ error: null }));
     const handler = createPasswordResetHandler({
       getConfig: () => fullConfig,
@@ -193,17 +197,23 @@ describe('handler de redefinição de senha', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ message: GENERIC_RESPONSE_MESSAGE });
     expect(JSON.stringify(res.body)).not.toContain('segredo');
-    // redirectTo sai do APP_ORIGIN do servidor, com o marcador ?recovery=1
+    // redirectTo sai do APP_ORIGIN do servidor (só importa no fallback)
     expect(generateRecoveryLink).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'maria@igreja.org',
-        redirectTo: 'https://ministral.app/?recovery=1',
+        redirectTo: 'https://ministral.app/redefinir-senha',
       }),
     );
     expect(sendEmail).toHaveBeenCalledTimes(1);
     const sent = sendEmail.mock.calls[0][0];
     expect(sent.to).toBe('maria@igreja.org');
-    expect(sent.text).toContain(actionLink);
+    // O e-mail leva o link direto do app com token_hash, NUNCA o
+    // action_link do Supabase (GET que consome o token antes de abrir).
+    expect(sent.text).toContain(
+      'https://ministral.app/redefinir-senha?token_hash=hash-do-token&type=recovery',
+    );
+    expect(sent.text).not.toContain(actionLink);
+    expect(sent.html).not.toContain('auth/v1/verify');
   });
 
   it('usuário inexistente: mesma resposta genérica e nenhum e-mail enviado', async () => {
@@ -212,6 +222,7 @@ describe('handler de redefinição de senha', () => {
       getConfig: () => fullConfig,
       generateRecoveryLink: async () => ({
         actionLink: null,
+        hashedToken: null,
         errorMessage: 'User not found',
       }),
       sendEmail,
@@ -227,7 +238,7 @@ describe('handler de redefinição de senha', () => {
   });
 
   it('sem configuração no servidor: 503 genérico igual para todos', async () => {
-    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', errorMessage: null }));
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', hashedToken: 'h', errorMessage: null }));
     const handler = createPasswordResetHandler({
       getConfig: () => ({ ...fullConfig, resendApiKey: '' }),
       generateRecoveryLink,
@@ -244,7 +255,7 @@ describe('handler de redefinição de senha', () => {
   });
 
   it('e-mail malformado: 400 em pt-BR, sem gerar link', async () => {
-    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', errorMessage: null }));
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', hashedToken: 'h', errorMessage: null }));
     const handler = createPasswordResetHandler({
       getConfig: () => fullConfig,
       generateRecoveryLink,
@@ -262,6 +273,7 @@ describe('handler de redefinição de senha', () => {
   it('rate limit: depois do limite, continua genérico e para de gerar link', async () => {
     const generateRecoveryLink = vi.fn(async () => ({
       actionLink: 'https://exemplo.supabase.co/verify?token=x',
+      hashedToken: 'hash-x',
       errorMessage: null,
     }));
     const handler = createPasswordResetHandler({
@@ -284,12 +296,130 @@ describe('handler de redefinição de senha', () => {
   it('método diferente de POST: 405', async () => {
     const handler = createPasswordResetHandler({
       getConfig: () => fullConfig,
-      generateRecoveryLink: async () => ({ actionLink: null, errorMessage: null }),
+      generateRecoveryLink: async () => ({ actionLink: null, hashedToken: null, errorMessage: null }),
       sendEmail: async () => ({ error: null }),
       logError: () => {},
     });
     const res = mockRes();
     await handler({ method: 'GET', body: {}, headers: {}, socket: {} }, res);
     expect(res.statusCode).toBe(405);
+  });
+});
+
+
+describe('link novo /redefinir-senha?token_hash (falha real de 22/12)', () => {
+  it('monta o link direto do app a partir do hashed_token', () => {
+    expect(buildPasswordResetLink('https://ministral.app/', 'abc123')).toBe(
+      'https://ministral.app/redefinir-senha?token_hash=abc123&type=recovery',
+    );
+  });
+
+  it('interpreta a rota nova e extrai o token_hash', () => {
+    const link = parsePasswordRecoveryLink({
+      pathname: '/redefinir-senha',
+      search: '?token_hash=abc123&type=recovery',
+    });
+    expect(link).toEqual({ isRecovery: true, tokenHash: 'abc123', type: 'recovery' });
+    expect(hasPasswordRecoveryMarker({ pathname: '/redefinir-senha' })).toBe(true);
+  });
+
+  it('mantém compatibilidade com o legado ?recovery=1 e hash', () => {
+    expect(parsePasswordRecoveryLink({ pathname: '/', search: '?recovery=1' })).toEqual({
+      isRecovery: true,
+      tokenHash: null,
+      type: null,
+    });
+    expect(
+      parsePasswordRecoveryLink({ pathname: '/', hash: '#access_token=x&type=recovery' })
+        .isRecovery,
+    ).toBe(true);
+    expect(parsePasswordRecoveryLink({ pathname: '/' }).isRecovery).toBe(false);
+  });
+
+  it('encerra a sessão antiga (local) ANTES de validar o token, uma vez só', async () => {
+    const order: string[] = [];
+    const signOutLocal = vi.fn(async () => {
+      order.push('signOutLocal');
+    });
+    const verifyOtp = vi.fn(async () => {
+      order.push('verifyOtp');
+      return { data: { user: { email: 'suporte@ministral.app' } }, error: null };
+    });
+
+    // StrictMode/remount: duas chamadas, uma validação.
+    const [first, second] = await Promise.all([
+      runPasswordRecoveryVerification('token-unico-1', { signOutLocal, verifyOtp }),
+      runPasswordRecoveryVerification('token-unico-1', { signOutLocal, verifyOtp }),
+    ]);
+    const third = await runPasswordRecoveryVerification('token-unico-1', {
+      signOutLocal,
+      verifyOtp,
+    });
+
+    expect(order).toEqual(['signOutLocal', 'verifyOtp']);
+    expect(signOutLocal).toHaveBeenCalledTimes(1);
+    expect(verifyOtp).toHaveBeenCalledTimes(1);
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'token-unico-1', type: 'recovery' });
+    expect(first).toEqual({
+      ok: true,
+      email: 'suporte@ministral.app',
+      errorMessage: null,
+      errorCode: null,
+    });
+    expect(second).toEqual(first);
+    expect(third).toEqual(first);
+  });
+
+  it('token expirado: resultado de erro traduzível, sem sessão nova', async () => {
+    const result = await runPasswordRecoveryVerification('token-expirado-1', {
+      signOutLocal: async () => {},
+      verifyOtp: async () => ({
+        data: null,
+        error: { message: 'Email link is invalid or has expired', code: 'otp_expired' },
+      }),
+    });
+    expect(result.ok).toBe(false);
+    expect(translateAuthError(result.errorMessage, result.errorCode || undefined)).toMatch(
+      /expirou/,
+    );
+  });
+
+  it('expirado oferece pedir novo link pelo endpoint, com resposta genérica', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ message: GENERIC_RESPONSE_MESSAGE }),
+    }));
+    const result = await requestPasswordResetLink(
+      '  Suporte@Ministral.APP ',
+      fetchFn as unknown as typeof fetch,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.message).toBe(GENERIC_RESPONSE_MESSAGE);
+    expect(fetchFn).toHaveBeenCalledWith(
+      '/api/auth/password-reset',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ email: 'suporte@ministral.app' }),
+      }),
+    );
+  });
+
+  it('fallback: sem hashed_token, usa o action_link legado e loga sem segredo', async () => {
+    const actionLink = 'https://exemplo.supabase.co/auth/v1/verify?token=segredo-do-token&type=recovery';
+    const logs: string[] = [];
+    const sendEmail = vi.fn(async (_input: SendEmailInput) => ({ error: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink: async () => ({ actionLink, hashedToken: null, errorMessage: null }),
+      sendEmail,
+      logError: (message: string) => logs.push(message),
+    });
+    const res = mockRes();
+    await handler(mockReq('maria@igreja.org'), res);
+    expect(res.statusCode).toBe(200);
+    expect(sendEmail.mock.calls[0][0].text).toContain(actionLink);
+    expect(logs.join(' ')).toMatch(/hashed_token ausente/);
+    expect(logs.join(' ')).not.toContain('segredo-do-token');
+    expect(logs.join(' ')).not.toContain('maria@igreja.org');
   });
 });

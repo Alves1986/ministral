@@ -52,6 +52,12 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
     
     const userRef = useRef<User | null>(null);
     const isProcessingRef = useRef(false);
+    // Troca de conta no mesmo navegador (ex.: link de recuperação aberto com
+    // outra sessão viva): a geração invalida o processamento da conta antiga
+    // e o pendente garante que a conta nova seja processada em seguida,
+    // mesmo se o SIGNED_IN dela chegar no meio do processamento anterior.
+    const sessionGenerationRef = useRef(0);
+    const pendingSessionUserRef = useRef<any>(null);
     const activeChannelRef = useRef<any>(null);
 
     const isMountedRef = useRef(false);
@@ -61,9 +67,14 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
         return () => { isMountedRef.current = false; };
     }, []);
 
-    const processSession = React.useCallback(async (sessionUser: any) => {
+    const processSession = React.useCallback(async function processSessionInner(sessionUser: any): Promise<void> {
         if (!isMountedRef.current) return;
-        if (isProcessingRef.current) return;
+        if (isProcessingRef.current) {
+            pendingSessionUserRef.current = sessionUser;
+            return;
+        }
+        const generationAtStart = sessionGenerationRef.current;
+        const isStale = () => sessionGenerationRef.current !== generationAtStart;
 
         const sb = getSupabase();
         if (!sb) return;
@@ -119,6 +130,13 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
             };
 
             let profile = await fetchProfile();
+
+            if (isStale()) {
+                // Outra conta assumiu a sessão durante a leitura (recuperação
+                // de senha): não aplicar nada da conta antiga.
+                isProcessingRef.current = false;
+                return;
+            }
 
             if (!profile) {
                 console.warn("[SessionProvider] No profile found for user, waiting for Realtime insert...");
@@ -388,6 +406,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                     new Date() <= new Date(orgDetails.trial_ends_at)
             };
 
+            if (isStale()) {
+                isProcessingRef.current = false;
+                return;
+            }
             if (isMountedRef.current) {
                 setUser(authenticatedUser);
                 setStatus('ready');
@@ -397,13 +419,20 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
         } catch (err: any) {
             isProcessingRef.current = false;
             console.error("[SessionProvider] Critical Error:", err);
-            if (isMountedRef.current) {
+            if (isMountedRef.current && !isStale()) {
                 if (isSameUser) {
                     setStatus('ready');
                 } else {
                     setError(err);
                     setStatus('error');
                 }
+            }
+        } finally {
+            isProcessingRef.current = false;
+            const pending = pendingSessionUserRef.current;
+            pendingSessionUserRef.current = null;
+            if (pending && pending.id !== sessionUser.id && isMountedRef.current) {
+                await processSessionInner(pending);
             }
         }
     }, []);
@@ -463,6 +492,9 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                 if (!isMountedRef.current) return;
 
                 if (event === 'SIGNED_IN' && currentSession?.user) {
+                    if (userRef.current?.id !== currentSession.user.id) {
+                        sessionGenerationRef.current += 1;
+                    }
                     // Guard: só reprocessa se for um login genuíno (novo usuário ou primeiro carregamento)
                     // TOKEN_REFRESHED também dispara SIGNED_IN em algumas versões, então verificamos se é o mesmo usuário
                     const isSameUser = userRef.current?.id === currentSession.user.id;
@@ -476,6 +508,8 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) =>
                     // O Supabase já atualizou internamente o token nos headers das próximas requests.
                     console.log('[SessionProvider] Token refreshed silently, skipping reprocess.');
                 } else if (event === 'SIGNED_OUT') {
+                    sessionGenerationRef.current += 1;
+                    pendingSessionUserRef.current = null;
                     setUser(null);
                     setStatus('unauthenticated');
                     clearServiceOrgContext();
