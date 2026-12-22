@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   buildPasswordResetLink,
   checkPasswordPolicy,
@@ -8,6 +8,7 @@ import {
   normalizeEmail,
   parsePasswordRecoveryLink,
   requestPasswordResetLink,
+  resolvePasswordRecoveryOrigin,
   runPasswordRecoveryVerification,
   translateAuthError,
 } from '../utils/passwordRecovery';
@@ -16,6 +17,7 @@ import {
   GENERIC_RESPONSE_MESSAGE,
   buildPasswordResetEmail,
   createPasswordResetHandler,
+  readConfigFromEnv,
   type PasswordResetConfig,
 } from '../api/auth/password-reset';
 
@@ -142,7 +144,7 @@ const fullConfig: PasswordResetConfig = {
   supabaseUrl: 'https://exemplo.supabase.co',
   serviceRoleKey: 'chave-de-teste',
   resendApiKey: 'resend-de-teste',
-  appOrigin: 'https://ministral.app',
+  authAppOrigin: '',
 };
 
 function mockRes() {
@@ -197,7 +199,7 @@ describe('handler de redefinição de senha', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ message: GENERIC_RESPONSE_MESSAGE });
     expect(JSON.stringify(res.body)).not.toContain('segredo');
-    // redirectTo sai do APP_ORIGIN do servidor (só importa no fallback)
+    // redirectTo sai da origem canônica do app (só importa no fallback)
     expect(generateRecoveryLink).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'maria@igreja.org',
@@ -421,5 +423,124 @@ describe('link novo /redefinir-senha?token_hash (falha real de 22/12)', () => {
     expect(logs.join(' ')).toMatch(/hashed_token ausente/);
     expect(logs.join(' ')).not.toContain('segredo-do-token');
     expect(logs.join(' ')).not.toContain('maria@igreja.org');
+  });
+});
+
+describe('origem do link de recuperação (APP_ORIGIN de vendas não vaza)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('APP_ORIGIN/APP_DOMAIN de vendas são ignorados: vale o canônico', () => {
+    expect(
+      resolvePasswordRecoveryOrigin({
+        appOrigin: 'https://vendas.ministral.app',
+        appDomain: 'vendas.ministral.app',
+      }),
+    ).toBe('https://ministral.app');
+    expect(resolvePasswordRecoveryOrigin()).toBe('https://ministral.app');
+    expect(resolvePasswordRecoveryOrigin({ authAppOrigin: '' })).toBe(
+      'https://ministral.app',
+    );
+  });
+
+  it('override AUTH_APP_ORIGIN https válido é respeitado (só a origem)', () => {
+    expect(
+      resolvePasswordRecoveryOrigin({ authAppOrigin: 'https://app.exemplo.com/' }),
+    ).toBe('https://app.exemplo.com');
+    expect(
+      resolvePasswordRecoveryOrigin({
+        authAppOrigin: 'https://app.exemplo.com:8443/caminho?x=1#frag',
+      }),
+    ).toBe('https://app.exemplo.com:8443');
+  });
+
+  it('override inválido, http ou com credenciais cai no canônico', () => {
+    for (const bad of [
+      'http://ministral.app',
+      'ministral.app',
+      'não é url',
+      'https://usuario:senha@app.exemplo.com',
+      'javascript:alert(1)',
+    ]) {
+      expect(resolvePasswordRecoveryOrigin({ authAppOrigin: bad })).toBe(
+        'https://ministral.app',
+      );
+    }
+  });
+
+  it('com APP_ORIGIN de vendas no ambiente, o link continua ministral.app', async () => {
+    vi.stubEnv('APP_ORIGIN', 'https://vendas.ministral.app');
+    vi.stubEnv('APP_DOMAIN', 'vendas.ministral.app');
+    vi.stubEnv('AUTH_APP_ORIGIN', '');
+    const config = {
+      ...readConfigFromEnv(),
+      supabaseUrl: 'https://exemplo.supabase.co',
+      serviceRoleKey: 'chave-de-teste',
+      resendApiKey: 'resend-de-teste',
+    };
+    const generateRecoveryLink = vi.fn(async () => ({
+      actionLink: 'https://exemplo.supabase.co/auth/v1/verify?token=x&type=recovery',
+      hashedToken: 'hash-do-token',
+      errorMessage: null,
+    }));
+    const sendEmail = vi.fn(async (_input: SendEmailInput) => ({ error: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => config,
+      generateRecoveryLink,
+      sendEmail,
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('maria@igreja.org'), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(generateRecoveryLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectTo: 'https://ministral.app/redefinir-senha',
+      }),
+    );
+    const sent = sendEmail.mock.calls[0][0];
+    expect(sent.text).toContain(
+      'https://ministral.app/redefinir-senha?token_hash=hash-do-token&type=recovery',
+    );
+    expect(sent.text).not.toContain('vendas.ministral.app');
+    expect(sent.html).not.toContain('vendas.ministral.app');
+  });
+
+  it('AUTH_APP_ORIGIN válido no ambiente troca a origem do link', async () => {
+    vi.stubEnv('APP_ORIGIN', 'https://vendas.ministral.app');
+    vi.stubEnv('AUTH_APP_ORIGIN', 'https://app.exemplo.com');
+    const config = {
+      ...readConfigFromEnv(),
+      supabaseUrl: 'https://exemplo.supabase.co',
+      serviceRoleKey: 'chave-de-teste',
+      resendApiKey: 'resend-de-teste',
+    };
+    const generateRecoveryLink = vi.fn(async () => ({
+      actionLink: null,
+      hashedToken: 'hash-do-token',
+      errorMessage: null,
+    }));
+    const sendEmail = vi.fn(async (_input: SendEmailInput) => ({ error: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => config,
+      generateRecoveryLink,
+      sendEmail,
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('maria@igreja.org'), res);
+
+    expect(generateRecoveryLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectTo: 'https://app.exemplo.com/redefinir-senha',
+      }),
+    );
+    expect(sendEmail.mock.calls[0][0].text).toContain(
+      'https://app.exemplo.com/redefinir-senha?token_hash=hash-do-token&type=recovery',
+    );
   });
 });

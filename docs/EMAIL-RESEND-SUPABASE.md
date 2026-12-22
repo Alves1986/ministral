@@ -99,8 +99,15 @@ Só os **nomes** — os valores ficam na Vercel, nunca no repositório:
 - `RESEND_API_KEY` — chave do Resend (envio pelo código e senha do SMTP acima)
 - `EMAIL_FROM` — remetente (ex.: `noreply@ministral.app`)
 - `EMAIL_REPLY_TO` — endereço de resposta (ex.: `suporte@ministral.app`)
-- `APP_DOMAIN` — `ministral.app`
-- `APP_ORIGIN` — `https://ministral.app` (base do link de recuperação)
+- `APP_DOMAIN` / `APP_ORIGIN` — origem genérica do projeto. **Não** são a
+  base do link de recuperação: em produção o `APP_ORIGIN` aponta para a
+  página de vendas (`vendas.ministral.app`) e o link já caiu lá uma vez
+  (22/12), onde não existe tela de nova senha. Não precisa mexer nelas
+  por causa da redefinição.
+- `AUTH_APP_ORIGIN` — **opcional**. Origem do link de redefinição de
+  senha. Sem ela (ou com valor inválido/não-https), o link sai sempre de
+  `https://ministral.app/redefinir-senha`. Só defina se o app mudar de
+  domínio, com uma origem https válida (ex.: `https://ministral.app`).
 - `SUPABASE_URL` — URL do projeto Supabase
 - `SUPABASE_SERVICE_ROLE_KEY` — chave de serviço usada para gerar o link de
   recuperação no servidor (alternativa aceita: `SERVICE_ROLE_KEY`)
