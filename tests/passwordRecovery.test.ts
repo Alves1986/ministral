@@ -1,0 +1,295 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  checkPasswordPolicy,
+  hasPasswordRecoveryMarker,
+  isSessionExpiredAuthError,
+  isValidEmail,
+  normalizeEmail,
+  translateAuthError,
+} from '../utils/passwordRecovery';
+import type { SendEmailInput } from '../services/email/resend';
+import {
+  GENERIC_RESPONSE_MESSAGE,
+  buildPasswordResetEmail,
+  createPasswordResetHandler,
+  type PasswordResetConfig,
+} from '../api/auth/password-reset';
+
+describe('política de senha (a mesma do Supabase Auth)', () => {
+  it('aceita senha com 6+ caracteres, minúscula, maiúscula e número', () => {
+    expect(checkPasswordPolicy('Senha1')).toEqual({
+      minLength: true,
+      hasLowercase: true,
+      hasUppercase: true,
+      hasNumber: true,
+      isValid: true,
+    });
+  });
+
+  it('rejeita cada regra faltante separadamente', () => {
+    expect(checkPasswordPolicy('Se1').minLength).toBe(false);
+    expect(checkPasswordPolicy('SENHA1').hasLowercase).toBe(false);
+    expect(checkPasswordPolicy('senha1').hasUppercase).toBe(false);
+    expect(checkPasswordPolicy('SenhaA').hasNumber).toBe(false);
+    expect(checkPasswordPolicy('senha1').isValid).toBe(false);
+    expect(checkPasswordPolicy('').isValid).toBe(false);
+  });
+});
+
+describe('e-mail: normalização e formato', () => {
+  it('normaliza trim + lowercase', () => {
+    expect(normalizeEmail('  Maria@Igreja.ORG ')).toBe('maria@igreja.org');
+  });
+
+  it('valida formato sem revelar existência de conta', () => {
+    expect(isValidEmail('maria@igreja.org')).toBe(true);
+    expect(isValidEmail('maria@igreja')).toBe(false);
+    expect(isValidEmail('sem-arroba')).toBe(false);
+    expect(isValidEmail('a b@c.com')).toBe(false);
+    expect(isValidEmail('')).toBe(false);
+  });
+});
+
+describe('detecção do retorno do link de recuperação', () => {
+  it('detecta pelo hash type=recovery do Supabase', () => {
+    expect(
+      hasPasswordRecoveryMarker({ hash: '#access_token=x&type=recovery' }),
+    ).toBe(true);
+  });
+
+  it('detecta pela query ?recovery=1 (sobrevive à limpeza do hash)', () => {
+    expect(hasPasswordRecoveryMarker({ search: '?recovery=1' })).toBe(true);
+  });
+
+  it('detecta pela flag da aba (reload depois que o hash sumiu)', () => {
+    expect(hasPasswordRecoveryMarker({ storedFlag: '1' })).toBe(true);
+  });
+
+  it('não confunde abertura normal nem type diferente', () => {
+    expect(hasPasswordRecoveryMarker({})).toBe(false);
+    expect(hasPasswordRecoveryMarker({ hash: '#type=signup' })).toBe(false);
+    expect(hasPasswordRecoveryMarker({ search: '?register=true' })).toBe(false);
+    expect(hasPasswordRecoveryMarker({ storedFlag: null })).toBe(false);
+  });
+});
+
+describe('tradução de erros do Supabase para pt-BR', () => {
+  it('senha igual à anterior', () => {
+    expect(
+      translateAuthError(
+        'New password should be different from the old password.',
+        'same_password',
+      ),
+    ).toMatch(/diferente da senha atual/);
+  });
+
+  it('senha fraca cita a política real', () => {
+    const msg = translateAuthError(
+      'Password should contain at least one character of each: abcdefghijklmnopqrstuvwxyz, ABCDEFGHIJKLMNOPQRSTUVWXYZ, 0123456789.',
+      'weak_password',
+    );
+    expect(msg).toMatch(/minúscula/);
+    expect(msg).toMatch(/maiúscula/);
+    expect(msg).toMatch(/número/);
+  });
+
+  it('sessão expirada pede novo link', () => {
+    expect(translateAuthError('Auth session missing!')).toMatch(/novo link/);
+    expect(isSessionExpiredAuthError('Auth session missing!')).toBe(true);
+    expect(isSessionExpiredAuthError('JWT expired')).toBe(true);
+    expect(isSessionExpiredAuthError('Invalid login credentials')).toBe(false);
+  });
+
+  it('link expirado (otp_expired)', () => {
+    expect(
+      translateAuthError('Email link is invalid or has expired', 'otp_expired'),
+    ).toMatch(/expirou/);
+  });
+
+  it('erro desconhecido nunca vaza inglês cru para a tela', () => {
+    const msg = translateAuthError('Some unexpected backend failure');
+    expect(msg).not.toMatch(/unexpected/);
+    expect(msg).toMatch(/Tente novamente/);
+  });
+});
+
+describe('e-mail de recuperação (Resend)', () => {
+  it('manda só o link, em pt-BR, com aviso de expiração e de ignorar', () => {
+    const link = 'https://exemplo.supabase.co/auth/v1/verify?token=abc&type=recovery';
+    const email = buildPasswordResetEmail(link);
+    expect(email.subject).toMatch(/senha/i);
+    expect(email.html).toContain('Criar nova senha');
+    expect(email.html).toContain('tempo limitado');
+    expect(email.html).toContain('ignore este e-mail');
+    expect(email.text).toContain(link);
+    expect(email.text).toContain('Se não foi você');
+  });
+
+  it('escapa o link no HTML', () => {
+    const email = buildPasswordResetEmail('https://x.test/?a=1&b="2"');
+    expect(email.html).toContain('a=1&amp;b=&quot;2&quot;');
+    expect(email.html).not.toContain('b="2"');
+  });
+});
+
+// --- Handler POST /api/auth/password-reset (com dependências falsas) ---
+
+const fullConfig: PasswordResetConfig = {
+  supabaseUrl: 'https://exemplo.supabase.co',
+  serviceRoleKey: 'chave-de-teste',
+  resendApiKey: 'resend-de-teste',
+  appOrigin: 'https://ministral.app',
+};
+
+function mockRes() {
+  const res: {
+    statusCode: number;
+    body: unknown;
+    status: (code: number) => typeof res;
+    json: (payload: unknown) => typeof res;
+    end: () => typeof res;
+  } = {
+    statusCode: 0,
+    body: undefined,
+    status(code: number) {
+      res.statusCode = code;
+      return res;
+    },
+    json(payload: unknown) {
+      res.body = payload;
+      return res;
+    },
+    end() {
+      return res;
+    },
+  };
+  return res;
+}
+
+function mockReq(email: unknown, ip = '203.0.113.10') {
+  return {
+    method: 'POST',
+    body: { email },
+    headers: { 'x-forwarded-for': ip },
+    socket: {},
+  };
+}
+
+describe('handler de redefinição de senha', () => {
+  it('conta existente: envia pelo Resend e responde genérico, sem o link', async () => {
+    const actionLink = 'https://exemplo.supabase.co/auth/v1/verify?token=segredo&type=recovery';
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink, errorMessage: null }));
+    const sendEmail = vi.fn(async (_input: SendEmailInput) => ({ error: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink,
+      sendEmail,
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('  Maria@Igreja.ORG '), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ message: GENERIC_RESPONSE_MESSAGE });
+    expect(JSON.stringify(res.body)).not.toContain('segredo');
+    // redirectTo sai do APP_ORIGIN do servidor, com o marcador ?recovery=1
+    expect(generateRecoveryLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'maria@igreja.org',
+        redirectTo: 'https://ministral.app/?recovery=1',
+      }),
+    );
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const sent = sendEmail.mock.calls[0][0];
+    expect(sent.to).toBe('maria@igreja.org');
+    expect(sent.text).toContain(actionLink);
+  });
+
+  it('usuário inexistente: mesma resposta genérica e nenhum e-mail enviado', async () => {
+    const sendEmail = vi.fn(async () => ({ error: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink: async () => ({
+        actionLink: null,
+        errorMessage: 'User not found',
+      }),
+      sendEmail,
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('ninguem@igreja.org'), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ message: GENERIC_RESPONSE_MESSAGE });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('sem configuração no servidor: 503 genérico igual para todos', async () => {
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', errorMessage: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => ({ ...fullConfig, resendApiKey: '' }),
+      generateRecoveryLink,
+      sendEmail: async () => ({ error: null }),
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('maria@igreja.org'), res);
+
+    expect(res.statusCode).toBe(503);
+    expect(JSON.stringify(res.body)).not.toMatch(/RESEND|SUPABASE|chave/i);
+    expect(generateRecoveryLink).not.toHaveBeenCalled();
+  });
+
+  it('e-mail malformado: 400 em pt-BR, sem gerar link', async () => {
+    const generateRecoveryLink = vi.fn(async () => ({ actionLink: 'x', errorMessage: null }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink,
+      sendEmail: async () => ({ error: null }),
+      logError: () => {},
+    });
+
+    const res = mockRes();
+    await handler(mockReq('nao-e-email'), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(generateRecoveryLink).not.toHaveBeenCalled();
+  });
+
+  it('rate limit: depois do limite, continua genérico e para de gerar link', async () => {
+    const generateRecoveryLink = vi.fn(async () => ({
+      actionLink: 'https://exemplo.supabase.co/verify?token=x',
+      errorMessage: null,
+    }));
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink,
+      sendEmail: async () => ({ error: null }),
+      logError: () => {},
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = mockRes();
+      await handler(mockReq('maria@igreja.org'), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual({ message: GENERIC_RESPONSE_MESSAGE });
+    }
+    // Limite de 3 pedidos por e-mail+IP na janela; os demais nem geram link.
+    expect(generateRecoveryLink).toHaveBeenCalledTimes(3);
+  });
+
+  it('método diferente de POST: 405', async () => {
+    const handler = createPasswordResetHandler({
+      getConfig: () => fullConfig,
+      generateRecoveryLink: async () => ({ actionLink: null, errorMessage: null }),
+      sendEmail: async () => ({ error: null }),
+      logError: () => {},
+    });
+    const res = mockRes();
+    await handler({ method: 'GET', body: {}, headers: {}, socket: {} }, res);
+    expect(res.statusCode).toBe(405);
+  });
+});

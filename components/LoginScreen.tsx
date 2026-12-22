@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { ArrowRight, Loader2, Mail, Lock, Eye, EyeOff, Layout, Key, Building2 } from 'lucide-react';
 import { loginWithEmail, loginWithGoogle } from '../services/supabaseService';
 import { LegalModal, LegalDocType } from './LegalDocuments';
-import { getSupabase } from '../services/supabase/client';
 import { getSystemLogo } from '../utils/branding';
+import { isValidEmail, normalizeEmail } from '../utils/passwordRecovery';
 
 export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = false }) => {
   const [email, setEmail] = useState("");
@@ -17,8 +17,26 @@ export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = fal
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [recoverySuccess, setRecoverySuccess] = useState(false);
+  const [recoveryCooldown, setRecoveryCooldown] = useState(0);
+
+  // Contagem regressiva para poder reenviar o link (evita pedidos em sequência).
+  useEffect(() => {
+    if (recoveryCooldown <= 0) return;
+    const timer = setTimeout(() => setRecoveryCooldown((seconds) => seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [recoveryCooldown]);
 
   useEffect(() => {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    // Link de recuperação expirado/já usado volta com error=access_denied +
+    // error_code=otp_expired: precisa ser tratado ANTES do access_denied
+    // genérico, senão a pessoa lê a mensagem de convite e fica sem saída.
+    if (hashParams.get('error_code') === 'otp_expired') {
+      setErrorMsg("Este link de recuperação expirou ou já foi usado. Peça um novo link abaixo.");
+      setShowRecovery(true);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      return;
+    }
     if (window.location.hash.includes('error=access_denied') || window.location.hash.includes('error_description=Signups+not+allowed')) {
       setErrorMsg("Não foi possível completar o login. Se você recebeu um link de convite, use-o para se cadastrar. Caso contrário, peça ao administrador para adicioná-lo.");
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -45,30 +63,41 @@ export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = fal
     }
   };
 
-  const handleRecoverySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!recoveryEmail) return;
-    
+  const handleRecoverySubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const email = normalizeEmail(recoveryEmail);
+    if (!email || recoveryLoading || recoveryCooldown > 0) return;
+
+    if (!isValidEmail(email)) {
+        setErrorMsg("Informe um e-mail válido para receber o link.");
+        return;
+    }
+
     setRecoveryLoading(true);
     setErrorMsg("");
-    
+
     try {
-        const sb = getSupabase();
-        if (!sb) throw new Error("Supabase not initialized");
-        
-        const { error } = await (sb.auth as any).resetPasswordForEmail(recoveryEmail.trim(), {
-            redirectTo: window.location.origin
+        // O link é gerado no servidor e enviado pelo Resend (domínio do
+        // Ministral). O fluxo antigo (resetPasswordForEmail) saía pelo SMTP
+        // padrão do Supabase, com limite baixo, e o e-mail não chegava.
+        const response = await fetch('/api/auth/password-reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email }),
         });
 
-        if (error) {
-            setErrorMsg(error.message);
-            setRecoveryLoading(false);
-        } else {
+        if (response.ok) {
+            // Resposta genérica do servidor (não revela se a conta existe).
             setRecoverySuccess(true);
-            setRecoveryLoading(false);
+            setRecoveryCooldown(60);
+        } else if (response.status === 400) {
+            setErrorMsg("Informe um e-mail válido para receber o link.");
+        } else {
+            setErrorMsg("O serviço de recuperação está temporariamente indisponível. Tente novamente em instantes.");
         }
-    } catch (e: any) {
-        setErrorMsg("Erro ao enviar link de recuperação.");
+    } catch {
+        setErrorMsg("Erro de conexão. Verifique sua internet e tente novamente.");
+    } finally {
         setRecoveryLoading(false);
     }
   };
@@ -145,7 +174,11 @@ export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = fal
                               <label htmlFor="login-password" className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Senha</label>
                               <button 
                                   type="button" 
-                                  onClick={() => setShowRecovery(true)}
+                                  onClick={() => {
+                                      setRecoveryEmail((current) => current || email);
+                                      setErrorMsg("");
+                                      setShowRecovery(true);
+                                  }}
                                   className="text-[10px] font-black text-secondary/70 hover:text-secondary uppercase tracking-widest transition-colors"
                               >
                                   Esqueci minha senha
@@ -233,18 +266,31 @@ export const LoginScreen: React.FC<{ isLoading?: boolean }> = ({ isLoading = fal
 
                           {recoverySuccess ? (
                               <div className="space-y-6">
-                                  <div className="p-4 rounded-2xl bg-ministral-500/10 border border-ministral-500/20 text-ministral-500 text-xs font-bold text-center">
-                                      Verifique seu email para redefinir a senha.
+                                  <div className="p-4 rounded-2xl bg-ministral-500/10 border border-ministral-500/20 text-ministral-500 text-xs font-bold text-center leading-relaxed">
+                                      Se houver uma conta com esse e-mail, enviamos um link para redefinir a senha.
+                                      Verifique sua caixa de entrada e também a caixa de spam. O link expira em pouco tempo.
                                   </div>
-                                  <button 
-                                      onClick={() => {
-                                          setShowRecovery(false);
-                                          setRecoverySuccess(false);
-                                      }}
-                                      className="w-full py-4 text-xs font-black text-slate-500 hover:text-white uppercase tracking-widest transition-colors"
-                                  >
-                                      Voltar ao login
-                                  </button>
+                                  {errorMsg && <div role="alert" aria-live="assertive" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-bold text-center">{errorMsg}</div>}
+                                  <div className="flex flex-col gap-3">
+                                      <button
+                                          type="button"
+                                          onClick={() => handleRecoverySubmit()}
+                                          disabled={recoveryLoading || recoveryCooldown > 0}
+                                          className="w-full bg-ministral-500 hover:bg-ministral-600 text-white font-black py-4 rounded-2xl shadow-xl shadow-ministral-500/20 transition-all active:scale-95 flex items-center justify-center gap-3 uppercase tracking-widest text-xs disabled:opacity-50"
+                                      >
+                                          {recoveryLoading ? <Loader2 size={20} className="animate-spin" /> : recoveryCooldown > 0 ? `Reenviar link em ${recoveryCooldown}s` : 'Reenviar link'}
+                                      </button>
+                                      <button
+                                          onClick={() => {
+                                              setShowRecovery(false);
+                                              setRecoverySuccess(false);
+                                              setErrorMsg("");
+                                          }}
+                                          className="w-full py-4 text-xs font-black text-slate-500 hover:text-white uppercase tracking-widest transition-colors"
+                                      >
+                                          Voltar ao login
+                                      </button>
+                                  </div>
                               </div>
                           ) : (
                               <form onSubmit={handleRecoverySubmit} className="space-y-6">
