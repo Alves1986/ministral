@@ -9,9 +9,14 @@ interface Toast {
   type: ToastType;
 }
 
+export interface ConfirmActionOptions {
+  confirmLabel?: string;
+  cancelLabel?: string;
+}
+
 interface ToastContextType {
   addToast: (message: string, type?: ToastType) => void;
-  confirmAction: (title: string, message: string, onConfirm: () => void) => void;
+  confirmAction: (title: string, message: string, onConfirm: () => void, options?: ConfirmActionOptions) => void;
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
@@ -24,7 +29,7 @@ export const useToast = () => {
 
 export const ToastProvider = ({ children }: { children?: React.ReactNode }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; title: string; message: string; onConfirm: () => void } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; title: string; message: string; onConfirm: () => void; confirmLabel?: string; cancelLabel?: string } | null>(null);
 
   const addToast = useCallback((message: string, type: ToastType = 'info') => {
     const id = Date.now().toString();
@@ -38,11 +43,13 @@ export const ToastProvider = ({ children }: { children?: React.ReactNode }) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
-  const confirmAction = useCallback((title: string, message: string, onConfirm: () => void) => {
+  const confirmAction = useCallback((title: string, message: string, onConfirm: () => void, options?: ConfirmActionOptions) => {
     setConfirmModal({
       isOpen: true,
       title,
       message,
+      confirmLabel: options?.confirmLabel,
+      cancelLabel: options?.cancelLabel,
       onConfirm: () => {
         onConfirm();
         setConfirmModal(null);
@@ -103,13 +110,13 @@ export const ToastProvider = ({ children }: { children?: React.ReactNode }) => {
                 onClick={() => setConfirmModal(null)}
                 className="px-4 py-2 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700 rounded-lg transition-colors"
               >
-                Cancelar
+                {confirmModal.cancelLabel || 'Cancelar'}
               </button>
               <button 
                 onClick={confirmModal.onConfirm}
                 className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-md transition-colors"
               >
-                Confirmar
+                {confirmModal.confirmLabel || 'Confirmar'}
               </button>
             </div>
           </div>

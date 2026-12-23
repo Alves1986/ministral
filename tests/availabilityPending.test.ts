@@ -5,6 +5,7 @@ import {
   getPendingAvailabilityMembers,
   hasMarkedAvailability,
   isAvailabilityReopenActive,
+  requiresReopenSaveConfirmation,
 } from '../utils/availabilityPending';
 
 // Janela de janeiro/2027: abre 01/12/2026, fecha 20/12/2026 às 21h (parede SP)
@@ -138,5 +139,71 @@ describe('buildAvailabilityCharges', () => {
     });
     expect(charge.message).toContain('Olá, Ana!');
     expect(charge.message).toContain('janeiro de 2027');
+  });
+});
+
+describe('requiresReopenSaveConfirmation', () => {
+  const base = { isAdmin: false, windowStart, windowEnd, month, now: afterClose };
+
+  it('exige confirmação só do próprio membro pendente na reabertura', () => {
+    const decision = canEditAvailability({ ...base, reopen, hasMarked: false });
+    expect(decision.reason).toBe('reopen_pending');
+    expect(
+      requiresReopenSaveConfirmation({ decision, isAdmin: false, isOwnRecord: true }),
+    ).toBe(true);
+  });
+
+  it('janela normal salva direto, sem confirmação', () => {
+    const duringWindow = new Date('2026-12-10T15:00:00.000Z');
+    const decision = canEditAvailability({
+      ...base,
+      now: duringWindow,
+      reopen,
+      hasMarked: false,
+    });
+    expect(decision.reason).toBe('window_open');
+    expect(
+      requiresReopenSaveConfirmation({ decision, isAdmin: false, isOwnRecord: true }),
+    ).toBe(false);
+  });
+
+  it('líder/admin não recebe o aviso, nem salvando por outra pessoa', () => {
+    const adminDecision = canEditAvailability({
+      ...base,
+      isAdmin: true,
+      reopen,
+      hasMarked: false,
+    });
+    expect(
+      requiresReopenSaveConfirmation({
+        decision: adminDecision,
+        isAdmin: true,
+        isOwnRecord: false,
+      }),
+    ).toBe(false);
+    expect(
+      requiresReopenSaveConfirmation({
+        decision: adminDecision,
+        isAdmin: true,
+        isOwnRecord: true,
+      }),
+    ).toBe(false);
+    // Registro de outra pessoa nunca pede a confirmação do membro pendente
+    const reopenDecision = canEditAvailability({ ...base, reopen, hasMarked: false });
+    expect(
+      requiresReopenSaveConfirmation({
+        decision: reopenDecision,
+        isAdmin: false,
+        isOwnRecord: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('quem já marcou nem chega ao salvar (sem confirmação, travado)', () => {
+    const decision = canEditAvailability({ ...base, reopen, hasMarked: true });
+    expect(decision).toEqual({ allowed: false, reason: 'already_marked' });
+    expect(
+      requiresReopenSaveConfirmation({ decision, isAdmin: false, isOwnRecord: true }),
+    ).toBe(false);
   });
 });

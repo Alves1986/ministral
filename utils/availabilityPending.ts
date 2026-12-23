@@ -109,6 +109,33 @@ export function canEditAvailability(input: {
   return { allowed: false, reason: 'closed' };
 }
 
+/**
+ * Aviso de confirmação ao salvar: SOMENTE na reabertura para pendentes,
+ * quando o próprio membro pendente salva (depois de salvar ele deixa de
+ * ser pendente e a janela fecha para ele). Na janela normal o salvamento
+ * é direto, sem aviso; líder/admin salvando (por si ou por outra pessoa)
+ * também não recebe. Quem já marcou nem chega ao salvar (travado).
+ */
+export function requiresReopenSaveConfirmation(input: {
+  decision: AvailabilityEditDecision;
+  isAdmin: boolean;
+  isOwnRecord: boolean;
+}): boolean {
+  return (
+    !input.isAdmin &&
+    input.isOwnRecord &&
+    input.decision.allowed &&
+    input.decision.reason === 'reopen_pending'
+  );
+}
+
+export const REOPEN_SAVE_CONFIRM_TITLE = 'Fechar sua janela após salvar?';
+
+export const REOPEN_SAVE_CONFIRM_MESSAGE =
+  'Esta reabertura é só para quem ainda não tinha marcado. ' +
+  'Ao salvar, a janela fecha para você e não será possível alterar o apontamento deste mês. ' +
+  'Confira os dias antes de confirmar.';
+
 export const DEFAULT_AVAILABILITY_CHARGE_TEMPLATE =
   'Olá, {primeiro_nome}! Você ainda não marcou sua indisponibilidade de {mes} no ministério {ministerio}. ' +
   'Entra no app, na aba de ausências, e marca os dias em que não poderá participar — ou marca o mês como disponível, se não tiver nenhuma ausência. ' +

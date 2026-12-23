@@ -4,7 +4,7 @@ import { getMonthName, adjustMonth } from '../utils/dateUtils';
 import { ChevronLeft, ChevronRight, Save, CheckCircle2, Moon, Sun, Lock, FileText, Ban, RefreshCw, Check, ShieldAlert, AlertTriangle, Clock } from 'lucide-react';
 import { useToast } from './Toast';
 import { formatAvailabilityWallDate, formatAvailabilityWallTime, getAvailabilityDeadlineInfo, isAvailabilityWindowOpen } from '../utils/availabilityWindow';
-import { canEditAvailability, hasMarkedAvailability } from '../utils/availabilityPending';
+import { canEditAvailability, hasMarkedAvailability, requiresReopenSaveConfirmation, REOPEN_SAVE_CONFIRM_TITLE, REOPEN_SAVE_CONFIRM_MESSAGE } from '../utils/availabilityPending';
 
 interface Props {
   availability: AvailabilityMap; // Now keyed by User ID
@@ -416,6 +416,29 @@ export const AvailabilityScreen: React.FC<Props> = ({
       }
   };
 
+  // Confirmação SÓ na reabertura para pendentes: o próprio membro pendente
+  // é avisado de que, ao salvar, a janela fecha para ele. Na janela normal
+  // (e para líder/admin) o salvamento segue direto, sem aviso. Cancelar
+  // ("Voltar") não salva nada; confirmar salva uma única vez (executeSave
+  // já bloqueia duplo clique pelo estado de salvamento).
+  const confirmReopenSaveIfNeeded = (onConfirm: () => void) => {
+      const needsConfirmation = requiresReopenSaveConfirmation({
+          decision: editDecision,
+          isAdmin,
+          isOwnRecord: Boolean(currentUser) && currentUser?.id === selectedMemberId,
+      });
+      if (!needsConfirmation) {
+          onConfirm();
+          return;
+      }
+      confirmAction(
+          REOPEN_SAVE_CONFIRM_TITLE,
+          REOPEN_SAVE_CONFIRM_MESSAGE,
+          onConfirm,
+          { confirmLabel: 'Salvar e fechar', cancelLabel: 'Voltar' },
+      );
+  };
+
   const handleTriggerSave = () => {
       if (!selectedMemberId) return;
       if (isSaveLocked) return;
@@ -430,8 +453,10 @@ export const AvailabilityScreen: React.FC<Props> = ({
           return;
       }
 
-      // Se já preencheu a justificativa ou não há ausências (disponível todo o mês), salva diretamente
-      executeSave();
+      // Se já preencheu a justificativa ou não há ausências (disponível todo o mês),
+      // salva diretamente — exceto na reabertura para pendentes, que pede a
+      // confirmação de que a janela fecha após salvar.
+      confirmReopenSaveIfNeeded(() => executeSave());
   };
 
   const handleConfirmJustificationAndSave = () => {
@@ -442,7 +467,8 @@ export const AvailabilityScreen: React.FC<Props> = ({
       }
       setGeneralNote(trimmed);
       setIsJustificationModalOpen(false);
-      executeSave(trimmed);
+      // Mesmo caminho: na reabertura para pendentes, confirma antes de salvar.
+      confirmReopenSaveIfNeeded(() => executeSave(trimmed));
   };
 
   const getDayStatus = (day: number) => {
