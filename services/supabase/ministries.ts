@@ -212,6 +212,8 @@ export const fetchMinistrySettings = async (
     roles: settings?.roles || [],
     availabilityStart: ministryDef?.availability_start,
     availabilityEnd: ministryDef?.availability_end,
+    availabilityReopenUntil: ministryDef?.availability_reopen_until,
+    availabilityReopenMonth: ministryDef?.availability_reopen_month,
     reminderHour: ministryDef?.reminder_hour ?? 8,
     notificationSettings: ministryDef?.notification_settings || undefined,
     organizationId: orgId,
@@ -760,6 +762,35 @@ export const saveNotificationSettings = async (
     .eq("organization_id", orgId);
   if (error) {
     console.error("[saveNotificationSettings] Erro ao salvar notification_settings:", error);
+    throw error;
+  }
+};
+
+
+/**
+ * Reabre o apontamento de ausência SOMENTE para quem ainda não marcou,
+ * até o prazo informado e para o mês informado. Passar null fecha a
+ * reabertura. De propósito NÃO dispara notificação nenhuma: avisar é
+ * a cobrança separada, quando o líder quiser.
+ */
+export const saveAvailabilityReopen = async (
+  ministryId: string,
+  orgId: string,
+  reopenUntil: string | null,
+  reopenMonth: string | null,
+): Promise<void> => {
+  const sb = getSupabase();
+  if (!sb) return;
+  const { error } = await sb
+    .from("organization_ministries")
+    .update({
+      availability_reopen_until: reopenUntil,
+      availability_reopen_month: reopenMonth,
+    })
+    .eq("id", ministryId)
+    .eq("organization_id", orgId);
+  if (error) {
+    console.error("[saveAvailabilityReopen] Erro ao salvar reabertura:", error);
     throw error;
   }
 };

@@ -3,7 +3,8 @@ import { AvailabilityMap, AvailabilityNotesMap, User, TeamMemberProfile, CustomE
 import { getMonthName, adjustMonth } from '../utils/dateUtils';
 import { ChevronLeft, ChevronRight, Save, CheckCircle2, Moon, Sun, Lock, FileText, Ban, RefreshCw, Check, ShieldAlert, AlertTriangle, Clock } from 'lucide-react';
 import { useToast } from './Toast';
-import { getAvailabilityDeadlineInfo, isAvailabilityWindowOpen } from '../utils/availabilityWindow';
+import { formatAvailabilityWallDate, formatAvailabilityWallTime, getAvailabilityDeadlineInfo, isAvailabilityWindowOpen } from '../utils/availabilityWindow';
+import { canEditAvailability, hasMarkedAvailability, requiresReopenSaveConfirmation, REOPEN_SAVE_CONFIRM_TITLE, REOPEN_SAVE_CONFIRM_MESSAGE } from '../utils/availabilityPending';
 
 interface Props {
   availability: AvailabilityMap; // Now keyed by User ID
@@ -14,7 +15,7 @@ interface Props {
   onMonthChange: (newMonth: string) => void;
   currentUser: User | null;
   onSaveAvailability: (ministryId: string, userId: string, dates: string[], notes: Record<string, string>, targetMonth: string) => Promise<void>; 
-  availabilityWindow?: { start?: string, end?: string };
+  availabilityWindow?: { start?: string, end?: string, reopenUntil?: string, reopenMonth?: string };
   ministryId: string;
   events?: (CustomEvent & { dateDisplay?: string })[];
 }
@@ -84,7 +85,28 @@ export const AvailabilityScreen: React.FC<Props> = ({
       return getAvailabilityDeadlineInfo(availabilityWindow.end, windowNow);
   }, [availabilityWindow, windowNow]);
 
-  const canEdit = isAdmin || isWindowOpenForMembers;
+  // Quem já marcou sai das marcas SALVAS (não das em edição): durante a
+  // reabertura o pendente edita, salva e só então fica travado.
+  const selectedHasMarked = hasMarkedAvailability(
+      availability[selectedMemberId],
+      currentMonth,
+  );
+  const editDecision = React.useMemo(
+      () => canEditAvailability({
+          isAdmin,
+          windowStart: availabilityWindow?.start,
+          windowEnd: availabilityWindow?.end,
+          reopen: {
+              until: availabilityWindow?.reopenUntil,
+              month: availabilityWindow?.reopenMonth,
+          },
+          month: currentMonth,
+          hasMarked: selectedHasMarked,
+          now: windowNow,
+      }),
+      [isAdmin, availabilityWindow, currentMonth, selectedHasMarked, windowNow],
+  );
+  const canEdit = editDecision.allowed;
 
   // Init Member Selection
   useEffect(() => {
@@ -316,10 +338,15 @@ export const AvailabilityScreen: React.FC<Props> = ({
 
   const executeSave = async (noteToSave?: string) => {
       if (!selectedMemberId) return;
-      if (!isAdmin && !isAvailabilityWindowOpen(availabilityWindow?.start, availabilityWindow?.end)) {
+      if (!editDecision.allowed) {
           setIsSyncing(false);
           setSaveState('idle');
-          addToast("O período de envio está fechado.", "warning");
+          addToast(
+              editDecision.reason === 'already_marked'
+                  ? "Você já marcou sua indisponibilidade e o prazo de alteração terminou."
+                  : "O período de envio está fechado.",
+              "warning",
+          );
           return;
       }
       // Previne duplo clique ou salvamento durante sucesso
@@ -389,6 +416,29 @@ export const AvailabilityScreen: React.FC<Props> = ({
       }
   };
 
+  // Confirmação SÓ na reabertura para pendentes: o próprio membro pendente
+  // é avisado de que, ao salvar, a janela fecha para ele. Na janela normal
+  // (e para líder/admin) o salvamento segue direto, sem aviso. Cancelar
+  // ("Voltar") não salva nada; confirmar salva uma única vez (executeSave
+  // já bloqueia duplo clique pelo estado de salvamento).
+  const confirmReopenSaveIfNeeded = (onConfirm: () => void) => {
+      const needsConfirmation = requiresReopenSaveConfirmation({
+          decision: editDecision,
+          isAdmin,
+          isOwnRecord: Boolean(currentUser) && currentUser?.id === selectedMemberId,
+      });
+      if (!needsConfirmation) {
+          onConfirm();
+          return;
+      }
+      confirmAction(
+          REOPEN_SAVE_CONFIRM_TITLE,
+          REOPEN_SAVE_CONFIRM_MESSAGE,
+          onConfirm,
+          { confirmLabel: 'Salvar e fechar', cancelLabel: 'Voltar' },
+      );
+  };
+
   const handleTriggerSave = () => {
       if (!selectedMemberId) return;
       if (isSaveLocked) return;
@@ -403,8 +453,10 @@ export const AvailabilityScreen: React.FC<Props> = ({
           return;
       }
 
-      // Se já preencheu a justificativa ou não há ausências (disponível todo o mês), salva diretamente
-      executeSave();
+      // Se já preencheu a justificativa ou não há ausências (disponível todo o mês),
+      // salva diretamente — exceto na reabertura para pendentes, que pede a
+      // confirmação de que a janela fecha após salvar.
+      confirmReopenSaveIfNeeded(() => executeSave());
   };
 
   const handleConfirmJustificationAndSave = () => {
@@ -415,7 +467,8 @@ export const AvailabilityScreen: React.FC<Props> = ({
       }
       setGeneralNote(trimmed);
       setIsJustificationModalOpen(false);
-      executeSave(trimmed);
+      // Mesmo caminho: na reabertura para pendentes, confirma antes de salvar.
+      confirmReopenSaveIfNeeded(() => executeSave(trimmed));
   };
 
   const getDayStatus = (day: number) => {
@@ -518,12 +571,28 @@ export const AvailabilityScreen: React.FC<Props> = ({
             </div>
         )}
 
-        {!isWindowOpenForMembers && !isAdmin && (
+        {!isWindowOpenForMembers && !isAdmin && editDecision.reason === 'reopen_pending' && (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl flex items-center gap-3 text-amber-800 dark:text-amber-200 animate-slide-up">
+                <Clock size={20} className="shrink-0" />
+                <div>
+                    <p className="font-bold text-xs md:text-sm">Reaberto para quem ainda não marcou</p>
+                    <p className="text-[10px] md:text-xs opacity-90">
+                        A liderança reabriu o apontamento deste mês até {formatAvailabilityWallDate(availabilityWindow?.reopenUntil)} às {formatAvailabilityWallTime(availabilityWindow?.reopenUntil)}, só para quem ainda não marcou. Confira com calma: depois de salvar, não será possível alterar.
+                    </p>
+                </div>
+            </div>
+        )}
+
+        {!isWindowOpenForMembers && !isAdmin && editDecision.reason !== 'reopen_pending' && (
             <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/30 p-3 rounded-xl flex items-center gap-3 text-red-800 dark:text-red-200 animate-slide-up">
                 <Lock size={20} className="shrink-0" />
                 <div>
                     <p className="font-bold text-xs md:text-sm">Edição Encerrada</p>
-                    <p className="text-[10px] md:text-xs opacity-80">O prazo para envio de ausências já terminou. Contate a liderança.</p>
+                    <p className="text-[10px] md:text-xs opacity-80">
+                        {editDecision.reason === 'already_marked'
+                            ? 'Você já marcou sua indisponibilidade deste mês e o prazo de alteração terminou. Contate a liderança se precisar mudar.'
+                            : 'O prazo para envio de ausências já terminou. Contate a liderança.'}
+                    </p>
                 </div>
             </div>
         )}

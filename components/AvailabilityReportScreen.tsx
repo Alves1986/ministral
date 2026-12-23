@@ -2,6 +2,20 @@
 import React, { useState, useMemo } from 'react';
 import { AvailabilityMap, TeamMemberProfile, MemberMap } from '../types';
 import { getMonthName, adjustMonth } from '../utils/dateUtils';
+import { useToast } from './Toast';
+import {
+  buildAvailabilityCharges,
+  getPendingAvailabilityMembers,
+  isAvailabilityReopenActive,
+  DEFAULT_AVAILABILITY_CHARGE_TEMPLATE,
+  type AvailabilityCharge,
+} from '../utils/availabilityPending';
+import {
+  formatAvailabilityWallDate,
+  formatAvailabilityWallTime,
+  fromAvailabilityWindowInput,
+  toAvailabilityWindowInput,
+} from '../utils/availabilityWindow';
 import { 
   CalendarSearch, 
   Search, 
@@ -16,7 +30,11 @@ import {
   FileText,
   Clock,
   CheckCircle2,
-  Users
+  Users,
+  Unlock,
+  Lock,
+  MessageCircleWarning,
+  Send
 } from 'lucide-react';
 
 interface Props {
@@ -28,6 +46,10 @@ interface Props {
   onMonthChange: (newMonth: string) => void;
   availableRoles: string[];
   onRefresh?: () => Promise<void>;
+  ministryName?: string;
+  availabilityWindow?: { start?: string; end?: string; reopenUntil?: string; reopenMonth?: string };
+  onSaveReopen?: (reopenUntil: string | null, reopenMonth: string | null) => Promise<void>;
+  onSendCharges?: (charges: AvailabilityCharge[]) => Promise<{ sent: number; failed: string[] }>;
 }
 
 export const AvailabilityReportScreen: React.FC<Props> = ({ 
@@ -38,8 +60,18 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
   currentMonth, 
   onMonthChange, 
   availableRoles,
-  onRefresh
+  onRefresh,
+  ministryName = 'seu ministério',
+  availabilityWindow,
+  onSaveReopen,
+  onSendCharges
 }) => {
+  const { addToast, confirmAction } = useToast();
+  const [reopenInput, setReopenInput] = useState('');
+  const [savingReopen, setSavingReopen] = useState(false);
+  const [chargeOpen, setChargeOpen] = useState(false);
+  const [chargeTemplate, setChargeTemplate] = useState(DEFAULT_AVAILABILITY_CHARGE_TEMPLATE);
+  const [sendingCharges, setSendingCharges] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRole, setSelectedRole] = useState("Todos");
   const [statusFilter, setStatusFilter] = useState<'all' | 'answered' | 'pending' | 'absent' | 'free' | 'blocked'>('all');
@@ -148,6 +180,89 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
     };
   }, [registeredMembers, availability, availabilityNotes, currentMonth, membersMap, searchTerm, selectedRole, statusFilter]);
 
+  const pendingMembers = useMemo(
+    () => getPendingAvailabilityMembers(registeredMembers, availability, currentMonth),
+    [registeredMembers, availability, currentMonth],
+  );
+  const reopenActive = isAvailabilityReopenActive(
+    { until: availabilityWindow?.reopenUntil, month: availabilityWindow?.reopenMonth },
+    currentMonth,
+  );
+  const reopenDeadlineLabel = availabilityWindow?.reopenUntil
+    ? `${formatAvailabilityWallDate(availabilityWindow.reopenUntil)} às ${formatAvailabilityWallTime(availabilityWindow.reopenUntil)}`
+    : null;
+
+  const defaultReopenInput = () => {
+    const d = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const pad = (v: number) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T23:59`;
+  };
+
+  const handleSaveReopen = async () => {
+    if (!onSaveReopen) return;
+    const input = reopenInput || defaultReopenInput();
+    setSavingReopen(true);
+    try {
+      await onSaveReopen(fromAvailabilityWindowInput(input), currentMonth);
+      addToast(
+        `Reaberto só para quem não marcou ${getMonthName(currentMonth)}, até ${formatAvailabilityWallDate(fromAvailabilityWindowInput(input))} às ${formatAvailabilityWallTime(fromAvailabilityWindowInput(input))}. Nenhuma notificação foi enviada.`,
+        'success',
+      );
+    } catch {
+      addToast('Não foi possível reabrir agora. Se a atualização do banco ainda não foi aplicada, ela precisa entrar antes.', 'error');
+    } finally {
+      setSavingReopen(false);
+    }
+  };
+
+  const handleCloseReopen = async () => {
+    if (!onSaveReopen) return;
+    setSavingReopen(true);
+    try {
+      await onSaveReopen(null, null);
+      addToast('Reabertura fechada. Quem não marcou continua sem poder apontar.', 'success');
+    } catch {
+      addToast('Não foi possível fechar a reabertura agora.', 'error');
+    } finally {
+      setSavingReopen(false);
+    }
+  };
+
+  const chargePreview = useMemo(
+    () => buildAvailabilityCharges({
+      pendingMembers,
+      template: chargeTemplate,
+      ministryName,
+      monthLabel: getMonthName(currentMonth).toLowerCase(),
+      deadlineLabel: reopenActive ? reopenDeadlineLabel : null,
+    }),
+    [pendingMembers, chargeTemplate, ministryName, currentMonth, reopenActive, reopenDeadlineLabel],
+  );
+
+  const handleSendCharges = () => {
+    if (!onSendCharges || chargePreview.length === 0) return;
+    confirmAction(
+      'Cobrar quem não marcou?',
+      `Será enviada uma notificação individual para ${chargePreview.length} ${chargePreview.length === 1 ? 'membro pendente' : 'membros pendentes'} de ${getMonthName(currentMonth)}, cada um com a mensagem personalizada. Quem já marcou não recebe nada.`,
+      async () => {
+        setSendingCharges(true);
+        try {
+          const { sent, failed } = await onSendCharges(chargePreview);
+          if (failed.length === 0) {
+            addToast(`Cobrança enviada para ${sent} ${sent === 1 ? 'membro' : 'membros'}.`, 'success');
+            setChargeOpen(false);
+          } else {
+            addToast(`Enviada para ${sent}. Não foi possível enviar para: ${failed.join(', ')}.`, 'warning');
+          }
+        } catch {
+          addToast('Não foi possível enviar a cobrança agora.', 'error');
+        } finally {
+          setSendingCharges(false);
+        }
+      },
+    );
+  };
+
   return (
     <div className="space-y-6 animate-fade-in max-w-6xl mx-auto">
       {/* HEADER */}
@@ -227,6 +342,95 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
           <span className="text-2xl font-black mt-1 block">{stats.pending}</span>
         </button>
       </div>
+
+
+      {/* AÇÕES DO LÍDER: REABRIR SÓ PENDENTES + COBRANÇA PERSONALIZADA */}
+      {(onSaveReopen || onSendCharges) && (
+        <div className="bg-white dark:bg-zinc-800 p-4 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                Quem ainda não marcou {getMonthName(currentMonth)}: {pendingMembers.length}
+              </h3>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                {reopenActive
+                  ? `Reabertura ativa só para pendentes até ${reopenDeadlineLabel}. Quem já marcou continua travado.`
+                  : 'Você pode reabrir o apontamento só para os pendentes (sem notificar) e cobrar cada um em separado (notifica).'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="datetime-local"
+                aria-label="Novo prazo só para quem não marcou"
+                value={reopenInput || (reopenActive ? toAvailabilityWindowInput(availabilityWindow?.reopenUntil) : defaultReopenInput())}
+                onChange={(e) => setReopenInput(e.target.value)}
+                className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-2.5 py-2 text-xs outline-none focus:ring-2 focus:ring-ministral-500 text-zinc-700 dark:text-zinc-200"
+              />
+              <button
+                onClick={handleSaveReopen}
+                disabled={savingReopen || pendingMembers.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-ministral-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                <Unlock size={14} />
+                {reopenActive ? 'Alterar prazo da reabertura' : 'Reabrir para quem não marcou'}
+              </button>
+              {reopenActive && (
+                <button
+                  onClick={handleCloseReopen}
+                  disabled={savingReopen}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-bold text-zinc-700 dark:text-zinc-200 disabled:opacity-50"
+                >
+                  <Lock size={14} /> Fechar reabertura
+                </button>
+              )}
+              <button
+                onClick={() => setChargeOpen((v) => !v)}
+                disabled={pendingMembers.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold disabled:opacity-50"
+              >
+                <MessageCircleWarning size={14} /> Cobrar quem não marcou
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-zinc-400">Reabrir não envia notificação. A cobrança é separada e só vai para os pendentes, um a um.</p>
+
+          {chargeOpen && (
+            <div className="border-t border-zinc-100 dark:border-zinc-700 pt-4 space-y-3">
+              <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-200">
+                Mensagem da cobrança (personalizada por pessoa)
+              </label>
+              <textarea
+                value={chargeTemplate}
+                onChange={(e) => setChargeTemplate(e.target.value)}
+                rows={4}
+                className="w-full bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ministral-500 text-zinc-800 dark:text-zinc-100"
+              />
+              <p className="text-[11px] text-zinc-400">
+                Variáveis: {'{primeiro_nome}'}, {'{nome}'}, {'{ministerio}'}, {'{mes}'}, {'{prazo}'}.
+              </p>
+              <div className="text-xs text-zinc-600 dark:text-zinc-300">
+                <span className="font-bold">Vai para ({pendingMembers.length}):</span>{' '}
+                {pendingMembers.map((m) => m.name).join(', ')}
+              </div>
+              {chargePreview[0] && (
+                <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-700 rounded-lg p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Prévia — {chargePreview[0].name}</p>
+                  <p className="text-sm font-bold text-zinc-800 dark:text-zinc-100 mt-1">{chargePreview[0].title}</p>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-300 mt-0.5">{chargePreview[0].message}</p>
+                </div>
+              )}
+              <button
+                onClick={handleSendCharges}
+                disabled={sendingCharges || chargePreview.length === 0}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-amber-600 text-white text-sm font-bold disabled:opacity-50"
+              >
+                <Send size={15} />
+                {sendingCharges ? 'Enviando…' : `Enviar cobrança para ${chargePreview.length} ${chargePreview.length === 1 ? 'pendente' : 'pendentes'}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* FILTROS E BUSCA */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white dark:bg-zinc-800 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 shadow-sm">
