@@ -1,4 +1,109 @@
 import { getSupabase } from './client';
+import { sendNotificationSQL } from './notifications';
+import {
+    canEditAvailability,
+    hasMarkedAvailability,
+    type AvailabilityCharge,
+} from '../../utils/availabilityPending';
+
+/**
+ * Trava de edição no serviço (não só na tela): membro só salva o próprio
+ * apontamento com a janela aberta ou, após o prazo, se a liderança reabriu
+ * só para pendentes e ele ainda não marcou. Líder/admin do ministério e
+ * admin da organização editam sempre, como hoje.
+ */
+const assertCanSaveAvailability = async (
+    sb: any,
+    orgId: string,
+    ministryId: string,
+    userId: string,
+    targetMonth: string,
+) => {
+    const { data: auth } = await sb.auth.getUser();
+    const actorId = auth?.user?.id;
+    if (!actorId) throw new Error('Sessão expirada. Entre novamente.');
+
+    const [{ data: profile }, { data: membership }, { data: ministry }] = await Promise.all([
+        sb.from('profiles').select('is_admin, is_super_admin').eq('id', actorId).maybeSingle(),
+        sb.from('ministry_members').select('role').eq('ministry_id', ministryId).eq('profile_id', actorId).maybeSingle(),
+        // select('*') tolera as colunas de reabertura ainda não migradas
+        sb.from('organization_ministries').select('*').eq('id', ministryId).eq('organization_id', orgId).maybeSingle(),
+    ]);
+
+    const isAdmin = Boolean(
+        profile?.is_admin || profile?.is_super_admin || membership?.role === 'admin',
+    );
+    if (isAdmin) return;
+    if (actorId !== userId) {
+        throw new Error('Você só pode alterar o seu próprio apontamento de ausência.');
+    }
+
+    const [ty, tm] = targetMonth.split('-').map(Number);
+    const nextMonth = tm === 12 ? `${ty + 1}-01` : `${ty}-${String(tm + 1).padStart(2, '0')}`;
+    const { data: existingRows } = await sb
+        .from('member_availability')
+        .select('available_date, note')
+        .eq('organization_id', orgId)
+        .eq('ministry_id', ministryId)
+        .eq('user_id', userId)
+        .gte('available_date', `${targetMonth}-01`)
+        .lt('available_date', `${nextMonth}-01`);
+
+    const existingDates = (existingRows || []).flatMap((row: any) => {
+        if (row.note === 'BLK') return [`${targetMonth}-BLK`];
+        if (row.note === 'FREE') return [`${targetMonth}-FREE`];
+        if (row.note && String(row.note).startsWith('NOTE:')) return [];
+        return [row.note ? `${row.available_date}_${row.note}` : row.available_date];
+    });
+
+    const decision = canEditAvailability({
+        isAdmin: false,
+        windowStart: ministry?.availability_start,
+        windowEnd: ministry?.availability_end,
+        reopen: {
+            until: ministry?.availability_reopen_until,
+            month: ministry?.availability_reopen_month,
+        },
+        month: targetMonth,
+        hasMarked: hasMarkedAvailability(existingDates, targetMonth),
+    });
+
+    if (!decision.allowed) {
+        throw new Error(
+            decision.reason === 'already_marked'
+                ? 'Você já marcou sua indisponibilidade e o prazo de alteração terminou. Contate a liderança.'
+                : 'O período de envio de ausências está fechado. Contate a liderança.',
+        );
+    }
+};
+
+/**
+ * Cobrança de quem não marcou: uma notificação individual por pendente
+ * (push + aviso no app, via sendNotificationSQL com targetUserId).
+ * Nunca é um aviso coletivo: quem já marcou não recebe e ninguém vê
+ * a cobrança do outro.
+ */
+export const sendAvailabilityChargesToPending = async (
+    ministryId: string,
+    orgId: string,
+    charges: AvailabilityCharge[],
+): Promise<{ sent: number; failed: string[] }> => {
+    let sent = 0;
+    const failed: string[] = [];
+    for (const charge of charges) {
+        const result = await sendNotificationSQL(ministryId, orgId, {
+            title: charge.title,
+            message: charge.message,
+            type: 'warning',
+            actionLink: 'availability',
+            targetUserId: charge.userId,
+        }).catch(() => ({ success: false }));
+        if (result?.success) sent += 1;
+        else failed.push(charge.name);
+    }
+    return { sent, failed };
+};
+
 
 export const fetchMemberAvailabilityV2 = async (ministryId: string, orgId: string) => {
     const sb = getSupabase();
@@ -60,6 +165,8 @@ export const fetchMemberAvailabilityV2 = async (ministryId: string, orgId: strin
 export const saveMemberAvailabilityV2 = async (orgId: string, ministryId: string, userId: string, dates: string[], notes: any, targetMonth: string) => {
     const sb = getSupabase();
     if (!sb) throw new Error("Supabase client not initialized");
+
+    await assertCanSaveAvailability(sb, orgId, ministryId, userId, targetMonth);
 
     const [year, month] = targetMonth.split('-').map(Number);
     const next = new Date(year, month, 1);

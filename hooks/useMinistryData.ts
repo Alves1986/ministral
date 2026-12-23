@@ -216,6 +216,8 @@ export function useMinistryData(
     () => ({
       start: settingsQuery.data?.availabilityStart,
       end: settingsQuery.data?.availabilityEnd,
+      reopenUntil: settingsQuery.data?.availabilityReopenUntil,
+      reopenMonth: settingsQuery.data?.availabilityReopenMonth,
     }),
     [settingsQuery.data],
   );

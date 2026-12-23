@@ -2603,6 +2603,25 @@ const InnerApp = () => {
                     onRefresh={async () => {
                       await refreshData();
                     }}
+                    ministryName={ministryTitle}
+                    availabilityWindow={availabilityWindow}
+                    onSaveReopen={async (reopenUntil, reopenMonth) => {
+                      // Sem notificação de propósito: avisar é a cobrança separada.
+                      await Supabase.saveAvailabilityReopen(
+                        ministryId,
+                        orgId!,
+                        reopenUntil,
+                        reopenMonth,
+                      );
+                      refreshData();
+                    }}
+                    onSendCharges={async (charges) =>
+                      Supabase.sendAvailabilityChargesToPending(
+                        ministryId,
+                        orgId!,
+                        charges,
+                      )
+                    }
                   />
                 )}
               {currentTab === "monthly-report" &&

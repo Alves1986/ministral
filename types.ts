@@ -136,6 +136,8 @@ export interface MinistrySettings {
   roles: string[];
   availabilityStart?: string;
   availabilityEnd?: string;
+  availabilityReopenUntil?: string;
+  availabilityReopenMonth?: string;
   reminderHour?: number;
   youtubeApiKey?: string;
   practicalGuidelines?: string;
