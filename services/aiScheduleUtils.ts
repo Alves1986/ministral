@@ -17,7 +17,7 @@ export interface ExistingAssignmentInput {
   event_rule_id: string;
   event_date: string;
   role: string;
-  member_id?: string;
+  member_id?: string | null;
 }
 export interface ScheduleInput {
   occurrences: OccInput[];
