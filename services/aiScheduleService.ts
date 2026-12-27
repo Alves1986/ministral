@@ -1,11 +1,12 @@
 import { generateScheduleLocally, generateScheduleWithAI } from './aiOrchestrator';
+import { validateAssignment } from './aiScheduleUtils';
 
 interface ScheduleInput {
   occurrences: { date: string; time: string; ruleId: string; title: string }[];
   roles: string[];
   members: { id: string; name: string; functions: string[] }[];
   availability: Record<string, string[] | Record<string, string>>;
-  existingAssignments: { event_rule_id: string; event_date: string; role: string; member_id: string }[];
+  existingAssignments: { event_rule_id: string; event_date: string; role: string; member_id: string | null }[];
   rules?: {
     blockGroups?: string[][];
     memberBlocks?: string[][];
@@ -16,6 +17,30 @@ interface ScheduleInput {
   memberNotes?: Record<string, string>;
   mode?: 'fill' | 'rebalance';
 }
+
+/**
+ * Completa o preenchimento das vagas vazias a partir das sugestões da IA.
+ * Sugestão inválida ou duplicada na mesma vaga é descartada e as vagas
+ * restantes (inclusive quando a IA retorna lista vazia) são preenchidas
+ * pelo algoritmo local, respeitando as mesmas regras do modo fill.
+ */
+export const completeScheduleFill = (input: ScheduleInput, suggestions: any[]) => {
+  const seenSlots = new Set<string>();
+  const valid = (Array.isArray(suggestions) ? suggestions : []).filter((a: any) => {
+    if (!a || typeof a.event_date !== 'string' || !a.role || !a.event_rule_id || !a.member_id) return false;
+    const slot = `${a.event_rule_id}|${a.event_date.slice(0, 10)}|${a.role}`;
+    if (seenSlots.has(slot)) return false;
+    if (validateAssignment(a, input as any)) return false;
+    seenSlots.add(slot);
+    return true;
+  });
+  const complement = generateScheduleLocally({
+    ...input,
+    mode: 'fill',
+    existingAssignments: [...input.existingAssignments, ...valid],
+  } as any);
+  return [...valid, ...complement];
+};
 
 /**
  * Gera atribuições de escala usando a IA (assistente que entende membros,
@@ -57,7 +82,10 @@ export const generateAISchedule = async (input: ScheduleInput, model?: string) =
 
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) return data;
+        // Lista vazia/parcial da IA não é resultado final: completa as
+        // vagas restantes com o algoritmo local (antes retornava [] e a
+        // tela dizia que nenhuma vaga pôde ser preenchida).
+        if (Array.isArray(data)) return completeScheduleFill(input, data);
       } else {
         const errJson = await res.json().catch(() => null);
         console.warn('[aiScheduleService] /api/ai/schedule retornou erro:', res.status, errJson);
@@ -71,7 +99,8 @@ export const generateAISchedule = async (input: ScheduleInput, model?: string) =
 
   try {
     const result: any = await generateScheduleWithAI(input, model);
-    return Array.isArray(result) ? result : (result.assignments || []);
+    const suggestions = Array.isArray(result) ? result : (result.assignments || []);
+    return completeScheduleFill(input, suggestions);
   } catch (error) {
     console.error('[aiScheduleService] Error generating schedule:', error);
     return [];

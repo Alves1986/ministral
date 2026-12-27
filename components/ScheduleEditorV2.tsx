@@ -480,12 +480,14 @@ export const ScheduleEditorV2: React.FC<Props> = ({
                 return true;
             });
 
-            // Filtrar apenas o que NÃO está preenchido
+            // Filtrar apenas o que NÃO está preenchido (linha placeholder
+            // sem membro é vaga vazia e não descarta a sugestão)
             const newAssignments = validAi.filter((ai: any) => {
-                const alreadyExists = assignments.some(a => 
+                const alreadyExists = assignments.some(a =>
+                    a.member_id &&
                     a.event_date && typeof a.event_date === 'string' &&
-                    a.event_date.slice(0, 10) === ai.event_date.slice(0, 10) && 
-                    a.role === ai.role && 
+                    a.event_date.slice(0, 10) === ai.event_date.slice(0, 10) &&
+                    a.role === ai.role &&
                     a.event_rule_id === ai.event_rule_id
                 );
                 return !alreadyExists;
@@ -494,7 +496,7 @@ export const ScheduleEditorV2: React.FC<Props> = ({
             if (newAssignments.length === 0) {
                 addToast(
                     aiAssignments.length === 0
-                        ? 'Nenhuma nova vaga pôde ser preenchida (a escala pode já estar completa ou não há membros disponíveis para as vagas restantes).'
+                        ? 'Nenhuma vaga vazia pôde ser preenchida com os membros disponíveis e as regras atuais.'
                         : 'Todas as sugestões geradas já estão preenchidas na escala.',
                     'info'
                 );

@@ -626,7 +626,7 @@ interface ScheduleInput {
   roles: string[];
   members: { id: string; name: string; functions: string[] }[];
   availability: Record<string, string[] | Record<string, string>>;
-  existingAssignments: { event_rule_id: string; event_date: string; role: string; member_id: string }[];
+  existingAssignments: { event_rule_id: string; event_date: string; role: string; member_id: string | null }[];
   rules?: {
     blockGroups?: string[][];
     memberBlocks?: string[][];
@@ -825,11 +825,13 @@ function fillSchedule(data: ScheduleInput): Assignment[] {
       const excludedRoles = data.eventRoleExcludes?.[occ.ruleId] || [];
       if (excludedRoles.includes(role)) continue;
 
-      // Vaga já preenchida — pula
+      // Vaga já preenchida — pula. Linha placeholder sem membro
+      // (member_id nulo) é vaga vazia, igual ao modo rebalance.
       const alreadyFilled = allAssignments().some(
         a => a.event_rule_id === occ.ruleId &&
              normalizeDate(a.event_date) === occ.date &&
-             a.role === role
+             a.role === role &&
+             a.member_id
       );
       if (alreadyFilled) continue;
 
