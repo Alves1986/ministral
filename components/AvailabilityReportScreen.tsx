@@ -10,6 +10,7 @@ import {
   DEFAULT_AVAILABILITY_CHARGE_TEMPLATE,
   type AvailabilityCharge,
 } from '../utils/availabilityPending';
+import type { ChargeSendProgress } from '../utils/availabilityChargeSend';
 import {
   formatAvailabilityWallDate,
   formatAvailabilityWallTime,
@@ -49,7 +50,10 @@ interface Props {
   ministryName?: string;
   availabilityWindow?: { start?: string; end?: string; reopenUntil?: string; reopenMonth?: string };
   onSaveReopen?: (reopenUntil: string | null, reopenMonth: string | null) => Promise<void>;
-  onSendCharges?: (charges: AvailabilityCharge[]) => Promise<{ sent: number; failed: string[] }>;
+  onSendCharges?: (
+    charges: AvailabilityCharge[],
+    onProgress?: (progress: ChargeSendProgress) => void,
+  ) => Promise<{ sent: number; failed: string[] }>;
 }
 
 export const AvailabilityReportScreen: React.FC<Props> = ({ 
@@ -72,6 +76,7 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
   const [chargeOpen, setChargeOpen] = useState(false);
   const [chargeTemplate, setChargeTemplate] = useState(DEFAULT_AVAILABILITY_CHARGE_TEMPLATE);
   const [sendingCharges, setSendingCharges] = useState(false);
+  const [chargeProgress, setChargeProgress] = useState<ChargeSendProgress | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRole, setSelectedRole] = useState("Todos");
   const [statusFilter, setStatusFilter] = useState<'all' | 'answered' | 'pending' | 'absent' | 'free' | 'blocked'>('all');
@@ -240,14 +245,15 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
   );
 
   const handleSendCharges = () => {
-    if (!onSendCharges || chargePreview.length === 0) return;
+    if (!onSendCharges || chargePreview.length === 0 || sendingCharges) return;
     confirmAction(
       'Cobrar quem não marcou?',
       `Será enviada uma notificação individual para ${chargePreview.length} ${chargePreview.length === 1 ? 'membro pendente' : 'membros pendentes'} de ${getMonthName(currentMonth)}, cada um com a mensagem personalizada. Quem já marcou não recebe nada.`,
       async () => {
         setSendingCharges(true);
+        setChargeProgress({ done: 0, total: chargePreview.length, sent: 0, failed: [] });
         try {
-          const { sent, failed } = await onSendCharges(chargePreview);
+          const { sent, failed } = await onSendCharges(chargePreview, setChargeProgress);
           if (failed.length === 0) {
             addToast(`Cobrança enviada para ${sent} ${sent === 1 ? 'membro' : 'membros'}.`, 'success');
             setChargeOpen(false);
@@ -258,6 +264,7 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
           addToast('Não foi possível enviar a cobrança agora.', 'error');
         } finally {
           setSendingCharges(false);
+          setChargeProgress(null);
         }
       },
     );
@@ -385,7 +392,7 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
               )}
               <button
                 onClick={() => setChargeOpen((v) => !v)}
-                disabled={pendingMembers.length === 0}
+                disabled={pendingMembers.length === 0 || sendingCharges}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold disabled:opacity-50"
               >
                 <MessageCircleWarning size={14} /> Cobrar quem não marcou
@@ -402,6 +409,7 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
               <textarea
                 value={chargeTemplate}
                 onChange={(e) => setChargeTemplate(e.target.value)}
+                disabled={sendingCharges}
                 rows={4}
                 className="w-full bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ministral-500 text-zinc-800 dark:text-zinc-100"
               />
@@ -425,8 +433,25 @@ export const AvailabilityReportScreen: React.FC<Props> = ({
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-amber-600 text-white text-sm font-bold disabled:opacity-50"
               >
                 <Send size={15} />
-                {sendingCharges ? 'Enviando…' : `Enviar cobrança para ${chargePreview.length} ${chargePreview.length === 1 ? 'pendente' : 'pendentes'}`}
+                {sendingCharges
+                  ? `Enviando ${chargeProgress?.done ?? 0} de ${chargeProgress?.total ?? chargePreview.length}…`
+                  : `Enviar cobrança para ${chargePreview.length} ${chargePreview.length === 1 ? 'pendente' : 'pendentes'}`}
               </button>
+              {sendingCharges && chargeProgress && (
+                <div aria-live="polite" className="space-y-1">
+                  <div className="h-2 rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
+                    <div
+                      className="h-full bg-amber-600 transition-all"
+                      style={{ width: `${chargeProgress.total ? Math.round((chargeProgress.done / chargeProgress.total) * 100) : 0}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    {chargeProgress.sent} enviada{chargeProgress.sent === 1 ? '' : 's'}
+                    {chargeProgress.failed.length > 0 ? ` · falhou para: ${chargeProgress.failed.join(', ')}` : ''}
+                    {' '}· não feche esta tela até terminar.
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>

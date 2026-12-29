@@ -5,6 +5,10 @@ import {
     hasMarkedAvailability,
     type AvailabilityCharge,
 } from '../../utils/availabilityPending';
+import {
+    sendChargesWithConcurrency,
+    type ChargeSendProgress,
+} from '../../utils/availabilityChargeSend';
 
 /**
  * Trava de edição no serviço (não só na tela): membro só salva o próprio
@@ -87,21 +91,25 @@ export const sendAvailabilityChargesToPending = async (
     ministryId: string,
     orgId: string,
     charges: AvailabilityCharge[],
+    onProgress?: (progress: ChargeSendProgress) => void,
 ): Promise<{ sent: number; failed: string[] }> => {
-    let sent = 0;
-    const failed: string[] = [];
-    for (const charge of charges) {
-        const result = await sendNotificationSQL(ministryId, orgId, {
-            title: charge.title,
-            message: charge.message,
-            type: 'warning',
-            actionLink: 'availability',
-            targetUserId: charge.userId,
-        }).catch(() => ({ success: false }));
-        if (result?.success) sent += 1;
-        else failed.push(charge.name);
-    }
-    return { sent, failed };
+    // Paralelo com teto (5): cada envio invoca a Edge Function de push e
+    // grava o aviso no app; em sequência, N pendentes demoravam N vezes
+    // o tempo de um envio e a tela parecia travada.
+    return sendChargesWithConcurrency(
+        charges,
+        async (charge) => {
+            const result = await sendNotificationSQL(ministryId, orgId, {
+                title: charge.title,
+                message: charge.message,
+                type: 'warning',
+                actionLink: 'availability',
+                targetUserId: charge.userId,
+            }).catch(() => ({ success: false }));
+            return Boolean(result?.success);
+        },
+        { onProgress },
+    );
 };
 
 
