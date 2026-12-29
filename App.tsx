@@ -2615,11 +2615,12 @@ const InnerApp = () => {
                       );
                       refreshData();
                     }}
-                    onSendCharges={async (charges) =>
+                    onSendCharges={async (charges, onProgress) =>
                       Supabase.sendAvailabilityChargesToPending(
                         ministryId,
                         orgId!,
                         charges,
+                        onProgress,
                       )
                     }
                   />
