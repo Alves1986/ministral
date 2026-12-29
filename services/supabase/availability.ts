@@ -109,13 +109,25 @@ export const fetchMemberAvailabilityV2 = async (ministryId: string, orgId: strin
     const sb = getSupabase();
     if (!sb) throw new Error("Supabase client not initialized");
 
-    const { data, error } = await sb
-        .from('member_availability')
-        .select('user_id, available_date, note')
-        .eq('organization_id', orgId)
-        .eq('ministry_id', ministryId);
+    // Paginação obrigatória: o PostgREST corta a resposta em 1000 linhas.
+    // Sem paginar, ministério com muitas linhas (vários meses x membros)
+    // perdia as marcas mais recentes na leitura — a ausência salva sumia
+    // do calendário e do Relatório de Indisponibilidade, que leem daqui.
+    const PAGE_SIZE = 1000;
+    const data: any[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+        const { data: page, error } = await sb
+            .from('member_availability')
+            .select('id, user_id, available_date, note')
+            .eq('organization_id', orgId)
+            .eq('ministry_id', ministryId)
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
 
-    if (error) throw error;
+        if (error) throw error;
+        data.push(...(page || []));
+        if (!page || page.length < PAGE_SIZE) break;
+    }
 
     const map: Record<string, string[]> = {};
     const notes: Record<string, string> = {};
@@ -270,6 +282,29 @@ export const saveMemberAvailabilityV2 = async (orgId: string, ministryId: string
             .from('member_availability')
             .insert(rowsToInsert);
         if (insError) throw insError;
+    }
+
+    // 3. Confirma no banco o que foi salvo. Escrita filtrada em silêncio
+    // (ex.: RLS) volta sem erro e sem persistir: sem esta conferência a
+    // tela mostrava sucesso e a marca simplesmente não ficava salva.
+    const { data: savedRows, error: verifyErr } = await sb
+        .from('member_availability')
+        .select('available_date, note')
+        .eq('organization_id', orgId)
+        .eq('ministry_id', ministryId)
+        .eq('user_id', userId)
+        .gte('available_date', `${targetMonth}-01`)
+        .lt('available_date', `${nextMonth}-01`);
+
+    if (verifyErr) throw verifyErr;
+
+    const savedSigs = new Set((savedRows || []).map((r: any) => sig(r)));
+    const missing = [...desiredSigs].filter(s => !savedSigs.has(s));
+    const leftover = [...savedSigs].filter(s => !desiredSigs.has(s));
+    if (missing.length > 0 || leftover.length > 0) {
+        throw new Error(
+            'O salvamento não foi confirmado pelo servidor e nada foi dado como salvo. Tente novamente; se persistir, avise a liderança.',
+        );
     }
 };
 

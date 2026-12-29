@@ -183,7 +183,7 @@ export const AvailabilityScreen: React.FC<Props> = ({
     const timeout = setTimeout(() => {
       setIsSyncing(false);
       setSaveState('idle');
-      addToast("Salvo localmente (aguardando confirmação do servidor)", "info");
+      addToast("O servidor ainda não confirmou o salvamento. Confira a marca no calendário antes de sair.", "warning");
     }, 8000);
     
     return () => clearTimeout(timeout);
@@ -337,20 +337,28 @@ export const AvailabilityScreen: React.FC<Props> = ({
   };
 
   const executeSave = async (noteToSave?: string) => {
-      if (!selectedMemberId) return;
+      if (!selectedMemberId) {
+          addToast("Selecione um membro antes de salvar.", "warning");
+          return;
+      }
       if (!editDecision.allowed) {
-          setIsSyncing(false);
-          setSaveState('idle');
+          // Mantém 'dirty': voltar para 'idle' fazia o efeito de carga
+          // apagar a marca da tela em silêncio, como se nada tivesse
+          // sido marcado. A marca fica visível e o aviso explica.
+          setSaveState('dirty');
           addToast(
               editDecision.reason === 'already_marked'
-                  ? "Você já marcou sua indisponibilidade e o prazo de alteração terminou."
-                  : "O período de envio está fechado.",
+                  ? "Não foi salvo: você já marcou sua indisponibilidade e o prazo de alteração terminou."
+                  : "Não foi salvo: o período de envio está fechado.",
               "warning",
           );
           return;
       }
       // Previne duplo clique ou salvamento durante sucesso
-      if (isSaveLocked) return; 
+      if (isSaveLocked) {
+          addToast("Aguarde o salvamento atual terminar.", "info");
+          return;
+      }
 
       setIsSyncing(true);
       setSaveState('saving');

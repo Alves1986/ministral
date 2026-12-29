@@ -66,8 +66,10 @@ export function useScreenMemos(props: ScreenMemosProps) {
         currentMonth={currentMonth} 
         onMonthChange={setCurrentMonth} 
         currentUser={activeUser!} 
-        onSaveAvailability={async (mid, userId, d, n, t) => { 
-            queryClient.setQueryData(['availabilityV2', mid, orgId!], (old: any) => {
+        onSaveAvailability={async (mid, userId, d, n, t) => {
+            const queryKey = ['availabilityV2', mid, orgId!];
+            const previous = queryClient.getQueryData(queryKey);
+            queryClient.setQueryData(queryKey, (old: any) => {
                 if (!old) return old;
                 return {
                     ...old,
@@ -81,8 +83,16 @@ export function useScreenMemos(props: ScreenMemosProps) {
                     }
                 };
             });
-            await Supabase.saveMemberAvailabilityV2(orgId!, mid, userId, d, n, t); 
-            queryClient.invalidateQueries({ queryKey: ['availabilityV2', mid, orgId] });
+            try {
+                await Supabase.saveMemberAvailabilityV2(orgId!, mid, userId, d, n, t);
+            } catch (error) {
+                // Erro nunca pode parecer sucesso: desfaz o update
+                // otimista e propaga para a tela mostrar o erro.
+                queryClient.setQueryData(queryKey, previous);
+                throw error;
+            } finally {
+                queryClient.invalidateQueries({ queryKey });
+            }
         }}
         availabilityWindow={availabilityWindow}
         ministryId={ministryId}
