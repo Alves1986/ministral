@@ -1221,6 +1221,12 @@ const InnerApp = () => {
                 ministryId={ministryId}
                 ministryName={ministryTitle}
                 currentUser={activeUser!}
+                isAdmin={isAdmin}
+                onOpenScheduleEditor={(month) => {
+                  setCurrentMonth(month);
+                  setScheduleSubTab("editor");
+                  handleTabChange("schedule-editor");
+                }}
               />
             </div>
 

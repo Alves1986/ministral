@@ -21,6 +21,10 @@ import {
   generateGoogleCalendarUrl,
 } from "../utils/dateUtils";
 import { useMinistryData } from "../hooks/useMinistryData"; // Import hook to get data
+import {
+  shouldShowUnpublishedScheduleNotice,
+  unpublishedScheduleMonthLabel,
+} from "../utils/unpublishedScheduleNotice";
 import { ServiceSchedule } from "./ServiceSchedule";
 import { EventChatModal } from "./EventChatModal";
 
@@ -36,6 +40,8 @@ interface Props {
   ministryName?: string | null;
   currentUser: UserType | null;
   config?: any;
+  isAdmin?: boolean;
+  onOpenScheduleEditor?: (month: string) => void;
 }
 
 type TimeStatus = "early" | "open" | "closed";
@@ -51,6 +57,8 @@ export const NextEventCard: React.FC<Props> = ({
   ministryName,
   currentUser,
   config,
+  isAdmin = false,
+  onOpenScheduleEditor,
 }) => {
   const [timeStatus, setTimeStatus] = useState<TimeStatus>("early");
   const [countdownString, setCountdownString] = useState("");
@@ -601,6 +609,29 @@ export const NextEventCard: React.FC<Props> = ({
               {eventMembers.length} Integrantes
             </span>
           </div>
+
+          {shouldShowUnpublishedScheduleNotice({
+            isAdmin,
+            isPublished: propEvent?.isPublished ?? true,
+            assignmentCount: propEvent?.unpublishedDraft?.assignmentCount ?? 0,
+          }) && (
+            <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-500/10">
+              <AlertCircle size={20} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <p className="flex-1 text-xs font-bold leading-relaxed text-amber-800 dark:text-amber-200">
+                Escala de {unpublishedScheduleMonthLabel(propEvent.unpublishedDraft.month)} montada,
+                mas ainda não liberada — a equipe não está vendo os escalados.
+              </p>
+              {onOpenScheduleEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenScheduleEditor(propEvent.unpublishedDraft.month)}
+                  className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-[11px] font-black uppercase tracking-wider text-white shadow-md transition-all hover:bg-amber-700 active:scale-95"
+                >
+                  Abrir editor e liberar
+                </button>
+              )}
+            </div>
+          )}
 
           {eventMembers.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">

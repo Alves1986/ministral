@@ -608,7 +608,12 @@ export const generateOccurrencesV2 = (
 export const fetchNextEventCardData = async (
     ministryId: string,
     orgId: string
-): Promise<{ event: any; members: any[] } | null> => {
+): Promise<{
+    event: any;
+    members: any[];
+    isPublished: boolean;
+    unpublishedDraft: { month: string; assignmentCount: number } | null;
+} | null> => {
     const sb = getSupabase();
     if (!sb || !ministryId || !orgId) return null;
 
@@ -719,6 +724,25 @@ export const fetchNextEventCardData = async (
         }
     }
 
+    // 8. Mês em rascunho: contar atribuições reais do mês (só a contagem,
+    // sem nomes) para a liderança ser avisada de que falta liberar.
+    let unpublishedDraft: { month: string; assignmentCount: number } | null = null;
+    if (!isPublished) {
+        const { count } = await sb
+            .from("schedule_assignments")
+            .select("id", { count: "exact", head: true })
+            .eq("ministry_id", ministryId)
+            .eq("organization_id", orgId)
+            .gte("event_date", `${eventMonthStr}-01`)
+            .lte("event_date", `${eventMonthStr}-31`)
+            .neq("role", "__EVENT_EXCLUDED__")
+            .neq("role", "__PUBLISHED__")
+            .not("member_id", "is", null);
+        if (count && count > 0) {
+            unpublishedDraft = { month: eventMonthStr, assignmentCount: count };
+        }
+    }
+
     const rule = rulesMap.get(nextOcc.ruleId);
     return {
         event: {
@@ -730,7 +754,9 @@ export const fetchNextEventCardData = async (
             iso: nextOcc.iso,
             type: rule?.type || 'weekly'
         },
-        members
+        members,
+        isPublished,
+        unpublishedDraft
     };
 };
 
